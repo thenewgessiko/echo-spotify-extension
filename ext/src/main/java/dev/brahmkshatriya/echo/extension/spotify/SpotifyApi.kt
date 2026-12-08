@@ -133,7 +133,7 @@ class SpotifyApi {
                     put("extensions", extensions(persistedQuery))
                 }.toString().toRequestBody("application/json".toMediaType())
             )
-        val res = callGetBody(req.build())
+        val res = callGetBody(req.build(), SpotifyReadRetry.graphRead(operationName))
         if (res.contains("\"errors\"")) {
             throw Exception("GraphQL Error in $operationName: $res")
         }
@@ -155,7 +155,8 @@ class SpotifyApi {
         val raw = callGetBody(
             Request.Builder()
                 .url("https://spclient.wg.spotify.com/$path")
-                .build()
+                .build(),
+            isRetryableClientRead(path)
         )
         return Response(json.decode<T>(raw), raw)
     }
@@ -213,7 +214,10 @@ class SpotifyApi {
         return BatchedExtensionResponse.parseFrom(raw)
     }
 
-    suspend fun callGetBody(request: Request): String {
+    @PublishedApi
+    internal fun isRetryableClientRead(path: String): Boolean = SpotifyReadRetry.clientRead(path)
+
+    suspend fun callGetBody(request: Request, retryRead: Boolean = false): String {
         runCatching {
             webMutex.withLock { web.getToken() }
             clientTokenManager.ensureValid()
@@ -222,7 +226,9 @@ class SpotifyApi {
             if (id != null && it is TokenManagerDesktop.Error) throw ClientException.Unauthorized(id)
             throw it
         }
-        val response = call(request).body.string()
+        val response = SpotifyReadRetry.execute(retryRead) {
+            call(request).use { it.body.string() }
+        }
         return if (response.startsWith('{')) response else {
             throw Exception("Invalid response: $response")
         }
@@ -263,9 +269,9 @@ class SpotifyApi {
         val res = client.newCall(req).await()
         if (ignore || res.isSuccessful) res
         else {
-            val body = runCatching { res.body.string() }.getOrNull()
+            val failure = SpotifyHttpFailure(res.code, res.header("Retry-After"))
             res.closeQuietly()
-            throw Exception("${res.code}: Failed to call - ${req.url} - Body: $body")
+            throw failure
         }
     }
 
