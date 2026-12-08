@@ -103,7 +103,7 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             )
         )
         if (setting.getBoolean("spotify_diagnostics") == true) {
-            val report = api.diagnostics.report(java.util.Locale.getDefault(), api.cookie != null)
+            val report = api.diagnostics.report(java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats())
             setting.putString("spotify_diagnostic_report", report)
             items.add(SettingTextInput(
                 Localization.text("Diagnostic Report"),

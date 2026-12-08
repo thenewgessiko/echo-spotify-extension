@@ -28,16 +28,19 @@ class SpotifyApi {
     val web = TokenManagerDesktop(this)
 
     @Volatile var settings: Settings? = null
+    internal val metadataCache = SpotifyMetadataCache()
     internal val diagnostics = SpotifyDiagnostics { settings?.getBoolean("spotify_diagnostics") == true }
     private var cachedDeviceId: String? = null
 
     val cookie get() = _cookie
     private var _cookie: String? = null
     fun setCookie(cookie: String?) {
+        metadataCache.invalidate(resetStats = true)
         diagnostics.clear()
         _cookie = cookie
         synchronized(web) { web.clear() }
         clientTokenManager.clear()
+        metadataCache.invalidate(resetStats = true)
     }
 
     val isDesktopPersona: Boolean
@@ -136,7 +139,13 @@ class SpotifyApi {
                 }.toString().toRequestBody("application/json".toMediaType())
             )
         val ticket = diagnostics.begin()
-        val res = callGetBody(req.build(), SpotifyReadRetry.graphRead(operationName), operationName)
+        val read = SpotifyReadRetry.graphRead(operationName)
+        if (!read) metadataCache.invalidate()
+        val res = try {
+            callGetBody(req.build(), read, operationName)
+        } finally {
+            if (!read) metadataCache.invalidate()
+        }
         if (res.contains("\"errors\"")) {
             diagnostics.graphFailure(ticket, operationName)
             throw Exception("GraphQL Error in $operationName: $res")
@@ -166,13 +175,107 @@ class SpotifyApi {
     }
 
     suspend inline fun <reified T> clientMutate(path: String, data: JsonObject): Response<T> {
-        val raw = callGetBody(
-            Request.Builder()
-                .url("https://spclient.wg.spotify.com/$path")
-                .post(data.toString().toRequestBody("application/json".toMediaType()))
-                .build(), diagnosticOperation = "Client write"
-        )
-        return decodeDiagnosticResponse(raw, "Client decode")
+        invalidateMetadataCache()
+        return try {
+            val raw = callGetBody(
+                Request.Builder()
+                    .url("https://spclient.wg.spotify.com/$path")
+                    .post(data.toString().toRequestBody("application/json".toMediaType()))
+                    .build(), diagnosticOperation = "Client write"
+            )
+            decodeDiagnosticResponse<T>(raw, "Client decode")
+        } finally {
+            invalidateMetadataCache()
+        }
+    }
+
+    @PublishedApi
+    internal fun invalidateMetadataCache() = metadataCache.invalidate()
+
+    internal suspend inline fun <reified T> cachedGraphQuery(
+        operationName: String,
+        persistedQuery: String,
+        variables: JsonObject,
+    ): Response<T> {
+        val uri = (variables["uri"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        if (!SpotifyMetadataCache.supports(operationName, uri)) return graphQuery<T>(operationName, persistedQuery, variables)
+        val locale = java.util.Locale.getDefault().toLanguageTag()
+        val key = SpotifyMetadataCache.Key(operationName, locale, "$persistedQuery:$variables")
+        val lookup = metadataCache.lookup(key)
+        if (lookup.bytes != null) {
+            val raw = lookup.bytes.toString(Charsets.UTF_8)
+            try {
+                return decodeDiagnosticResponse<T>(raw, "GraphQL decode")
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                metadataCache.discard(lookup.ticket)
+            }
+        }
+        val result = graphQuery<T>(operationName, persistedQuery, variables)
+        // Never cache partial/missing identity payloads. Keep the existing decoder and converter.
+        val complete = when (val item = result.json) {
+            is dev.brahmkshatriya.echo.extension.spotify.models.GetAlbum ->
+                item.data.albumUnion.uri == uri && !item.data.albumUnion.name.isNullOrBlank()
+            is dev.brahmkshatriya.echo.extension.spotify.models.ArtistOverview ->
+                item.data.artistUnion.uri == uri && !item.data.artistUnion.profile?.name.isNullOrBlank()
+            is dev.brahmkshatriya.echo.extension.spotify.models.GetTrack ->
+                item.data.trackUnion.uri == uri && !item.data.trackUnion.name.isNullOrBlank()
+            else -> false
+        }
+        if (complete && locale == java.util.Locale.getDefault().toLanguageTag()) {
+            metadataCache.put(lookup.ticket, result.raw.toByteArray(Charsets.UTF_8), 120_000L)
+        }
+        return result
+    }
+
+    internal suspend fun cachedTrackMetadata(id: String): BatchedExtensionResponse {
+        val path = "extended-metadata/v0/extended-metadata"
+        if (!SpotifyMetadataCache.supports("Extended metadata", id)) return clientMutateProto(path, id)
+        val locale = java.util.Locale.getDefault().toLanguageTag()
+        val lookup = metadataCache.lookup(SpotifyMetadataCache.Key("Extended metadata", locale, id))
+        if (lookup.bytes != null) {
+            try {
+                return BatchedExtensionResponse.parseFrom(lookup.bytes)
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                metadataCache.discard(lookup.ticket)
+            }
+        }
+        val result = clientMutateProto(path, id)
+        val ttl = runCatching { trackMetadataTtl(result, id) }.getOrNull()
+        if (ttl != null && locale == java.util.Locale.getDefault().toLanguageTag()) {
+            metadataCache.put(lookup.ticket, result.toByteArray(), ttl)
+        }
+        return result
+    }
+
+    // Only cache complete, successfully parsed track metadata, respecting explicit TTLs.
+    // The existing response includes audio-file descriptors, not audio bytes or keys.
+    private fun trackMetadataTtl(result: BatchedExtensionResponse, uri: String): Long? {
+        var ttlSeconds = 60L
+        val kinds = listOf(ExtendedMetadataProto.ExtensionKind.TRACK_V4, ExtendedMetadataProto.ExtensionKind.AUDIO_FILES)
+        for (kind in kinds) {
+            val array = result.extendedMetadataList.firstOrNull { it.extensionKind == kind } ?: return null
+            val entity = array.extensionDataList.firstOrNull() ?: return null
+            if (entity.hasEntityUri() && entity.entityUri != uri) return null
+            if (!entity.hasExtensionData() || entity.extensionData.value.isEmpty) return null
+            if (entity.header.hasStatusCode() && entity.header.statusCode != 200) return null
+            val advertised = if (entity.header.hasCacheTtlInSeconds() && entity.header.cacheTtlInSeconds != 0L)
+                entity.header.cacheTtlInSeconds
+            else if (array.header.hasCacheTtlInSeconds()) array.header.cacheTtlInSeconds else null
+            if (advertised != null) {
+                if (advertised <= 0) return null
+                ttlSeconds = minOf(ttlSeconds, advertised)
+            }
+            if (kind == ExtendedMetadataProto.ExtensionKind.TRACK_V4) {
+                val track = ExtendedMetadataProto.Track.parseFrom(entity.extensionData.value)
+                if (!track.hasGid() || track.gid.size() != 16 || track.name.isBlank()) return null
+            } else {
+                val files = spotify.extendedmetadata.audiofiles.AudioFilesExtensionProto.AudioFilesExtensionResponse.parseFrom(entity.extensionData.value)
+                if (files.filesList.isEmpty()) return null
+            }
+        }
+        return ttlSeconds * 1000L
     }
 
     @PublishedApi
@@ -304,27 +407,34 @@ class SpotifyApi {
     }
 
     suspend fun followPlaylist(playlistId: String, shouldFollow: Boolean): Unit = diagnostics.observe("Playlist follow") {
-        runCatching {
-            webMutex.withLock { web.getToken() }
-            clientTokenManager.ensureValid()
-        }
-        val url = "https://api.spotify.com/v1/playlists/$playlistId/followers"
-        val requestBuilder = Request.Builder().url(url)
-        if (shouldFollow) {
-            requestBuilder.put("{}".toRequestBody("application/json".toMediaType()))
-        } else {
-            requestBuilder.delete()
-        }
-        val req = requestBuilder.build()
-        val response = call(req)
-        if (!response.isSuccessful) {
-            throw Exception("Failed to update playlist library state: ${response.code} ${response.message}")
+        metadataCache.invalidate()
+        try {
+            runCatching {
+                webMutex.withLock { web.getToken() }
+                clientTokenManager.ensureValid()
+            }
+            val url = "https://api.spotify.com/v1/playlists/$playlistId/followers"
+            val requestBuilder = Request.Builder().url(url)
+            if (shouldFollow) {
+                requestBuilder.put("{}".toRequestBody("application/json".toMediaType()))
+            } else {
+                requestBuilder.delete()
+            }
+            val req = requestBuilder.build()
+            val response = call(req)
+            if (!response.isSuccessful) {
+                throw Exception("Failed to update playlist library state: ${response.code} ${response.message}")
+            }
+        } finally {
+            metadataCache.invalidate()
         }
     }
 
     var userId: String? = null
     fun setUser(id: String?) {
+        val changed = userId != id
         userId = id
+        if (changed) metadataCache.invalidate(resetStats = true)
     }
 
     companion object {

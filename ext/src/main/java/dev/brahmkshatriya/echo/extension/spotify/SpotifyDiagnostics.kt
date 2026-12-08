@@ -77,7 +77,7 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
         }
     }
 
-    @Synchronized fun report(language: java.util.Locale, signedIn: Boolean): String {
+    @Synchronized fun report(language: java.util.Locale, signedIn: Boolean, cache: SpotifyMetadataCache.Stats? = null): String {
         if (!active()) { clear(); return "" }
         return buildString {
             appendLine("Spotify Diagnostic Report")
@@ -87,6 +87,13 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
             appendLine("Successful requests: $successes")
             appendLine("Errors: $failures")
             appendLine("Retries: $retries")
+            if (cache != null) {
+                appendLine("Cache hits: ${cache.hits}")
+                appendLine("Cache misses: ${cache.misses}")
+                appendLine("Cache entries: ${cache.entries}/64")
+                appendLine("Cache payload: ${cache.bytes} bytes")
+                appendLine("Cache evictions: ${cache.evictions}")
+            }
             appendLine("Recent events (${events.size}/40):")
             append(events.joinToString("\n").ifBlank { "No events yet. Browse Spotify and reopen settings." })
         }

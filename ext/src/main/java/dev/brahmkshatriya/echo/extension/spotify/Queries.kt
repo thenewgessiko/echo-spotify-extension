@@ -183,7 +183,7 @@ class Queries(
         }
     )
 
-    suspend fun getAlbum(uri: String) = api.graphQuery<GetAlbum>(
+    suspend fun getAlbum(uri: String) = api.cachedGraphQuery<GetAlbum>(
         "getAlbum",
         "8f4cd5650f9d80349dbe68684057476d8bf27a5c51687b2b1686099ab5631589",
         buildJsonObject {
@@ -232,7 +232,7 @@ class Queries(
         )
 
 
-    suspend fun getTrack(uri: String) = api.graphQuery<GetTrack>(
+    suspend fun getTrack(uri: String) = api.cachedGraphQuery<GetTrack>(
         "getTrack",
         "ae85b52abb74d20a4c331d4143d4772c95f34757bfa8c625474b912b9055b5c0",
         buildJsonObject {
@@ -246,7 +246,7 @@ class Queries(
     }*/
 
     suspend fun extendedMetadata(id: String) = run {
-        api.clientMutateProto("extended-metadata/v0/extended-metadata", id)
+        api.cachedTrackMetadata(id)
     }
 
     suspend fun storageResolve(format: String, id: String) = api.clientQuery<StorageResolve>(
@@ -285,7 +285,7 @@ class Queries(
             }
         )
 
-    suspend fun queryArtistOverview(uri: String) = api.graphQuery<ArtistOverview>(
+    suspend fun queryArtistOverview(uri: String) = api.cachedGraphQuery<ArtistOverview>(
         "queryArtistOverview",
         "4bc52527bb77a5f8bbb9afe491e9aa725698d29ab73bff58d49169ee29800167",
         buildJsonObject {
