@@ -16,8 +16,9 @@ internal object FridayReleaseCards {
         "release radar", "radar delle uscite", "radar des sorties", "radar de novedades",
         "release radar – deine neuerscheinungen", "radar de lançamentos", "радар новинок",
         "radar premier", "yeni çıkanlar radarı", "リリースレーダー", "新歌雷达", "릴리스 레이더",
-        "رادار الإصدارات"
-    )
+        "رادار الإصدارات", "radar de novidades", "radar ultime uscite", "radar delle nuove uscite",
+        "release radar - deine neuerscheinungen", "新歌雷達", "リリース・レーダー"
+    ).map(NewMusicFriday::normalizeLabel).toSet()
     data class Colors(val friday: String, val radar: String)
     private val palettes = listOf(
         Colors("#1DB954", "#7657A4"), Colors("#565CA0", "#A15B78"),
@@ -54,7 +55,7 @@ internal object FridayReleaseCards {
     private fun normalized(s: String?) = s.orEmpty().trim().lowercase(Locale.ROOT)
 
     fun findRadar(vararg sections: Sections?): String? = candidates(*sections)
-        .firstOrNull { official(it) && normalized(it.name) in radarNames }?.uri
+        .firstOrNull { official(it) && NewMusicFriday.normalizeLabel(it.name) in radarNames }?.uri
 
     private val global = NewMusicFriday.playlists.last()
     private val italy = NewMusicFriday.playlists.first()
@@ -123,7 +124,7 @@ internal object FridayReleaseCards {
     }
 
     fun isReadOnlyRelease(item: Item.Playlist): Boolean = official(item) &&
-        (normalized(item.name) in radarNames || normalized(item.name) == "new music friday" ||
+        (NewMusicFriday.normalizeLabel(item.name) in radarNames || normalized(item.name) == "new music friday" ||
             normalized(item.name).startsWith("new music friday "))
 
     /** Prefer the account's live Home/Music response; never search public playlists by name. */

@@ -43,6 +43,15 @@ class SpotifyFridayReleaseCardsTest {
         assertNull(FridayReleaseCards.findRadar(null, sections(playlist(title = "New Music Friday"))))
     }
 
+    @Test fun localizedRadarNamesRemainExactAndRequireOfficialOwner() {
+        for (name in listOf("Radar de Novidades", "Radar ultime uscite", "Radar delle nuove uscite", "新歌雷達", "\u200fرادار الإصدارات", "Ｒｅｌｅａｓｅ Ｒａｄａｒ")) {
+            assertEquals(name, radar, FridayReleaseCards.findRadar(sections(playlist(title = name))))
+            assertTrue(FridayReleaseCards.isReadOnlyRelease(playlist(title = name)))
+            assertNull(FridayReleaseCards.findRadar(sections(playlist(title = name, official = false))))
+            assertNull(FridayReleaseCards.findRadar(sections(playlist(title = "$name 2026"))))
+        }
+    }
+
     @Test fun liveMusicThenHomePrecedesBrowseAndCachedUri() = runTest {
         val cache = SpotifyMetadataCache()
         assertEquals(other, FridayReleaseCards.resolveRadar(cache, null, null) { sections(playlist(uri = other)) })

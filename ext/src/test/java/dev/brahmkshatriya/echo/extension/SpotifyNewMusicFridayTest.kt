@@ -24,6 +24,21 @@ class SpotifyNewMusicFridayTest {
         }
     }
 
+    @Test fun mixedHostAndSpotifyLocalesAndAlternateScripts() {
+        val languages = listOf("en", "it", "fr", "es", "de", "pt", "ru", "pl", "tr", "ja", "zh", "ko", "ar")
+        for (host in languages) for (server in languages) {
+            val label = Localization.text("Music", Locale.forLanguageTag(server))
+            assertTrue("$host/$server: $label", NewMusicFriday.isMusicFacet("opaque-facet", label, Locale.forLanguageTag(host)))
+        }
+        for (label in listOf("音樂", "ミュージック", "음악", "موسيقى", "MÜZİK", "Ｍｕｓｉｃ", "Muziek", "\u200fالموسيقى")) {
+            assertTrue(label, NewMusicFriday.isMusicFacet("opaque-facet", label, Locale.ITALY))
+        }
+        for (label in listOf("Podcast", "Podcasts", "Audiobooks", "Tutto", "Music for you", "New Music Friday", "", "播客")) {
+            assertFalse(label, NewMusicFriday.isMusicFacet("opaque-facet", label, Locale.ITALY))
+        }
+        assertFalse(NewMusicFriday.isMusicFacet("", "音樂", Locale.ITALY))
+    }
+
     @Test fun stableOfficialPlaylistUrisAndOrder() {
         assertEquals(listOf("spotify:playlist:37i9dQZF1DWVKDF4ycOESi", "spotify:playlist:37i9dQZF1DX4JAvHpjipBk"), NewMusicFriday.playlists.map { it.uri })
         assertEquals(listOf("New Music Friday Italia", "New Music Friday"), NewMusicFriday.playlists.map { it.title })
