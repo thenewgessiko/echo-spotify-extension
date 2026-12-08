@@ -81,15 +81,15 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     override suspend fun getSettingItems() = listOf(
         SettingSwitch(
-            "Show Canvas",
+            Localization.text("Show Canvas"),
             "show_canvas",
-            "Whether to show background video canvas in songs",
+            Localization.text("Whether to show background video canvas in songs"),
             showCanvas
         ),
         SettingSwitch(
-            "Crop Covers",
+            Localization.text("Crop Covers"),
             "crop_covers",
-            "Whether to crop artist and users images to fill the whole circle",
+            Localization.text("Whether to crop artist and users images to fill the whole circle"),
             cropCovers
         )
     )
@@ -211,7 +211,7 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
         }
         val list =
             rec.items.mapNotNull { it.data?.toTrack(cropCovers) }.takeIf { it.isNotEmpty() }?.let {
-                listOf(Shelf.Lists.Tracks("${track.id}_more", "More like this", it))
+                listOf(Shelf.Lists.Tracks("${track.id}_more", Localization.text("More like this"), it))
             } ?: emptyList<Shelf>()
         val first =
             union.firstArtist?.items?.firstOrNull()?.toShelves(queries, cropCovers) ?: emptyList()
@@ -449,7 +449,7 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                     listOf(
                         Shelf.Lists.Items(
                             id = "${playlist.id}_more",
-                            title = "More Playlists like this",
+                            title = Localization.text("More Playlists like this"),
                             list = playlists,
                         )
                     )
@@ -499,7 +499,7 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     override suspend fun loadHomeFeed(): Feed<Shelf> {
         val home = queries.home(null).json.data?.home ?: return Feed(emptyList()) { PagedData.Single { emptyList<Shelf>() }.toFeedData() }
         val tabs = if (api.cookie == null) emptyList() else
-            listOf(Tab("", "All")) + home.homeChips?.toTabs().orEmpty()
+            listOf(Tab("", Localization.text("All"))) + home.homeChips?.toTabs().orEmpty()
         return Feed(tabs) { tab ->
             PagedData.Single {
                 val res = if (tab == null || tab.id == "") home
@@ -519,7 +519,7 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
         if (api.cookie == null) throw ClientException.LoginRequired()
         val filters = queries.libraryV3(0).json.data?.me?.libraryV3?.availableFilters
             ?.mapNotNull { it.name }.orEmpty()
-        val tabs = (listOf("All", "You") + filters).map { Tab(it, it) }
+        val tabs = (listOf("All", "You") + filters).map { Tab(it, Localization.label(it)) }
         return Feed(tabs) { tab ->
             when (tab?.id) {
                 "All", null -> pagedLibrary(queries, cropCovers = cropCovers)
@@ -531,14 +531,14 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                     listOfNotNull(
                         Shelf.Lists.Items(
                             "top_artists",
-                            "Top Artist",
+                            Localization.text("Top Artist"),
                             top.topArtists?.items.orEmpty().mapNotNull {
                                 it.toMediaItem(cropCovers)
                             }
                         ),
                         Shelf.Lists.Tracks(
                             "top_tracks",
-                            "Top Tracks",
+                            Localization.text("Top Tracks"),
                             top.topTracks?.items.orEmpty().mapNotNull {
                                 (it.data as Item.Track).toTrack(cropCovers)
                             }
@@ -694,8 +694,8 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 val id = artist.id.substringAfter("spotify:user:")
                 listOfNotNull(
                     res.toShelf(),
-                    queries.profileFollowers(id).json.toShelf("${id}_followers", "Followers"),
-                    queries.profileFollowing(id).json.toShelf("${id}_following", "Following")
+                    queries.profileFollowers(id).json.toShelf("${id}_followers", Localization.text("Followers")),
+                    queries.profileFollowing(id).json.toShelf("${id}_following", Localization.text("Following"))
                 )
             }
 

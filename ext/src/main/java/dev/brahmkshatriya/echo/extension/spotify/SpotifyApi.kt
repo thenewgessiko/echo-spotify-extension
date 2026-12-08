@@ -1,5 +1,7 @@
 package dev.brahmkshatriya.echo.extension.spotify
 
+import dev.brahmkshatriya.echo.extension.Localization
+
 import dev.brahmkshatriya.echo.common.helpers.ClientException
 import dev.brahmkshatriya.echo.common.helpers.ContinuationCallback.Companion.await
 import dev.brahmkshatriya.echo.common.settings.Settings
@@ -63,6 +65,11 @@ class SpotifyApi {
             val desktop = isDesktopPersona
             if (desktop) applyDesktopHeaders(builder) else applyWebHeaders(builder)
 
+            // Preserve a language explicitly requested by an allowlisted content query.
+            if (host == "api-partner.spotify.com") {
+                request.header("Accept-Language")?.let { builder.header("Accept-Language", it) }
+            }
+
             if (request.header("Accept") == null) {
                 builder.header("Accept", "application/json")
             }
@@ -118,6 +125,7 @@ class SpotifyApi {
     ): String {
         val req = Request.Builder()
             .url("https://api-partner.spotify.com/pathfinder/v2/query")
+            .apply { Localization.graphLanguage(operationName)?.let { header("Accept-Language", it) } }
             .post(
                 buildJsonObject {
                     put("operationName", operationName)
