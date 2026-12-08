@@ -70,6 +70,7 @@ internal object SpotifyReadRetry {
     suspend fun <T> execute(
         enabled: Boolean,
         pause: suspend (Long) -> Unit = { delay(it) },
+        onRetry: (Long) -> Unit = {},
         block: suspend () -> T
     ): T {
         currentCoroutineContext().ensureActive()
@@ -81,6 +82,7 @@ internal object SpotifyReadRetry {
             if (wait == null) throw failure
             pause(wait)
             currentCoroutineContext().ensureActive()
+            onRetry(wait)
             return block() // Exactly one additional attempt; never loops.
         }
     }

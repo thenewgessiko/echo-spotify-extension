@@ -40,6 +40,8 @@ import dev.brahmkshatriya.echo.common.models.Streamable.Source.Companion.toSourc
 import dev.brahmkshatriya.echo.common.models.Tab
 import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.common.models.User
+import dev.brahmkshatriya.echo.common.settings.Setting
+import dev.brahmkshatriya.echo.common.settings.SettingTextInput
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat
@@ -79,20 +81,42 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     TrackClient, LikeClient, RadioClient, SaveClient,
     AlbumClient, PlaylistClient, ArtistClient, FollowClient, PlaylistEditClient {
 
-    override suspend fun getSettingItems() = listOf(
-        SettingSwitch(
-            Localization.text("Show Canvas"),
-            "show_canvas",
-            Localization.text("Whether to show background video canvas in songs"),
-            showCanvas
-        ),
-        SettingSwitch(
-            Localization.text("Crop Covers"),
-            "crop_covers",
-            Localization.text("Whether to crop artist and users images to fill the whole circle"),
-            cropCovers
+    override suspend fun getSettingItems(): List<Setting> {
+        val items = mutableListOf<Setting>(
+            SettingSwitch(
+                Localization.text("Show Canvas"),
+                "show_canvas",
+                Localization.text("Whether to show background video canvas in songs"),
+                showCanvas
+            ),
+            SettingSwitch(
+                Localization.text("Crop Covers"),
+                "crop_covers",
+                Localization.text("Whether to crop artist and users images to fill the whole circle"),
+                cropCovers
+            ),
+            SettingSwitch(
+                Localization.text("Diagnostic Mode (DEV)"),
+                "spotify_diagnostics",
+                Localization.text("Log API requests, timing, retries and errors"),
+                false
+            )
         )
-    )
+        if (setting.getBoolean("spotify_diagnostics") == true) {
+            val report = api.diagnostics.report(java.util.Locale.getDefault(), api.cookie != null)
+            setting.putString("spotify_diagnostic_report", report)
+            items.add(SettingTextInput(
+                Localization.text("Diagnostic Report"),
+                "spotify_diagnostic_report",
+                Localization.text("Open, select all and copy diagnostic logs."),
+                report
+            ))
+        } else {
+            api.diagnostics.clear()
+            setting.putString("spotify_diagnostic_report", "")
+        }
+        return items
+    }
 
     private val showCanvas get() = setting.getBoolean("show_canvas") ?: true
     private val cropCovers get() = setting.getBoolean("crop_covers") ?: true

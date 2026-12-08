@@ -28,11 +28,13 @@ class SpotifyApi {
     val web = TokenManagerDesktop(this)
 
     @Volatile var settings: Settings? = null
+    internal val diagnostics = SpotifyDiagnostics { settings?.getBoolean("spotify_diagnostics") == true }
     private var cachedDeviceId: String? = null
 
     val cookie get() = _cookie
     private var _cookie: String? = null
     fun setCookie(cookie: String?) {
+        diagnostics.clear()
         _cookie = cookie
         synchronized(web) { web.clear() }
         clientTokenManager.clear()
@@ -133,8 +135,10 @@ class SpotifyApi {
                     put("extensions", extensions(persistedQuery))
                 }.toString().toRequestBody("application/json".toMediaType())
             )
-        val res = callGetBody(req.build(), SpotifyReadRetry.graphRead(operationName))
+        val ticket = diagnostics.begin()
+        val res = callGetBody(req.build(), SpotifyReadRetry.graphRead(operationName), operationName)
         if (res.contains("\"errors\"")) {
+            diagnostics.graphFailure(ticket, operationName)
             throw Exception("GraphQL Error in $operationName: $res")
         }
         return res
@@ -148,7 +152,7 @@ class SpotifyApi {
     ): Response<T> {
         val raw = graphCall(operationName, persistedQuery, variables)
         if (print) println(raw)
-        return Response(json.decode<T>(raw), raw)
+        return decodeDiagnosticResponse(raw, "GraphQL decode")
     }
 
     suspend inline fun <reified T> clientQuery(path: String): Response<T> {
@@ -156,9 +160,9 @@ class SpotifyApi {
             Request.Builder()
                 .url("https://spclient.wg.spotify.com/$path")
                 .build(),
-            isRetryableClientRead(path)
+            isRetryableClientRead(path), "Client read"
         )
-        return Response(json.decode<T>(raw), raw)
+        return decodeDiagnosticResponse(raw, "Client decode")
     }
 
     suspend inline fun <reified T> clientMutate(path: String, data: JsonObject): Response<T> {
@@ -166,9 +170,26 @@ class SpotifyApi {
             Request.Builder()
                 .url("https://spclient.wg.spotify.com/$path")
                 .post(data.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+                .build(), diagnosticOperation = "Client write"
         )
-        return Response(json.decode<T>(raw), raw)
+        return decodeDiagnosticResponse(raw, "Client decode")
+    }
+
+    @PublishedApi
+    internal fun diagnosticTicket(): Long? = diagnostics.begin()
+
+    @PublishedApi
+    internal fun reportDecodeFailure(ticket: Long?, operation: String) = diagnostics.decodeFailure(ticket, operation)
+
+    @PublishedApi
+    internal inline fun <reified T> decodeDiagnosticResponse(raw: String, operation: String): Response<T> {
+        val ticket = diagnosticTicket()
+        return try {
+            Response(json.decode<T>(raw), raw)
+        } catch (failure: Exception) {
+            if (failure !is kotlinx.coroutines.CancellationException) reportDecodeFailure(ticket, operation)
+            throw failure
+        }
     }
 
     fun buildExtendedMetadataRequest(
@@ -217,24 +238,27 @@ class SpotifyApi {
     @PublishedApi
     internal fun isRetryableClientRead(path: String): Boolean = SpotifyReadRetry.clientRead(path)
 
-    suspend fun callGetBody(request: Request, retryRead: Boolean = false): String {
-        runCatching {
-            webMutex.withLock { web.getToken() }
-            clientTokenManager.ensureValid()
-        }.getOrElse {
-            val id = userId
-            if (id != null && it is TokenManagerDesktop.Error) throw ClientException.Unauthorized(id)
-            throw it
+    suspend fun callGetBody(request: Request, retryRead: Boolean = false, diagnosticOperation: String = "HTTP metadata"): String =
+        diagnostics.observe(diagnosticOperation) { ticket ->
+            runCatching {
+                webMutex.withLock { web.getToken() }
+                clientTokenManager.ensureValid()
+            }.getOrElse {
+                val id = userId
+                if (id != null && it is TokenManagerDesktop.Error) throw ClientException.Unauthorized(id)
+                throw it
+            }
+            val response = SpotifyReadRetry.execute(retryRead, onRetry = { wait ->
+                diagnostics.retry(ticket, diagnosticOperation, wait)
+            }) {
+                call(request).use { it.body.string() }
+            }
+            if (response.startsWith('{')) response else {
+                throw Exception("Invalid response: $response")
+            }
         }
-        val response = SpotifyReadRetry.execute(retryRead) {
-            call(request).use { it.body.string() }
-        }
-        return if (response.startsWith('{')) response else {
-            throw Exception("Invalid response: $response")
-        }
-    }
 
-    suspend fun callGetBodyBytes(request: Request): ByteArray {
+    suspend fun callGetBodyBytes(request: Request): ByteArray = diagnostics.observe("Extended metadata") {
         runCatching {
             webMutex.withLock { web.getToken() }
             clientTokenManager.ensureValid()
@@ -244,7 +268,7 @@ class SpotifyApi {
             throw it
         }
         val response = call(request)
-        return if (!response.isSuccessful) {
+        if (!response.isSuccessful) {
             throw RuntimeException(
                 "Extended metadata request failed: ${response.code} ${response.message}"
             )
@@ -279,7 +303,7 @@ class SpotifyApi {
         return webMutex.withLock { web.getToken() }
     }
 
-    suspend fun followPlaylist(playlistId: String, shouldFollow: Boolean) {
+    suspend fun followPlaylist(playlistId: String, shouldFollow: Boolean): Unit = diagnostics.observe("Playlist follow") {
         runCatching {
             webMutex.withLock { web.getToken() }
             clientTokenManager.ensureValid()
