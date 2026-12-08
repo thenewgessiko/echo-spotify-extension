@@ -8,9 +8,12 @@ internal object NewMusicFriday {
 
     data class EditorialPlaylist(val uri: String, val title: String)
 
-    // Only the generic official fallback is fixed. Regional and personalized
-    // playlist IDs come from the account's own Spotify responses.
-    val playlists = listOf(EditorialPlaylist(NewMusicFridayDiscovery.GLOBAL, "New Music Friday"))
+    // Official Spotify editorial playlists. Current previews load inside the
+    // Friday category; tracks still load only when a playlist is opened.
+    val playlists = listOf(
+        EditorialPlaylist("spotify:playlist:37i9dQZF1DWVKDF4ycOESi", "New Music Friday Italia"),
+        EditorialPlaylist("spotify:playlist:37i9dQZF1DX4JAvHpjipBk", "New Music Friday"),
+    )
 
     fun isPlaylist(uri: String): Boolean = playlists.any { it.uri == uri }
 

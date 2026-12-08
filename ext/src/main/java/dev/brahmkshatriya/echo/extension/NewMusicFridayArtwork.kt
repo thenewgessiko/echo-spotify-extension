@@ -28,7 +28,7 @@ internal object NewMusicFridayArtwork {
         }
     }
 
-    fun officialUrl(value: String?): String? {
+    private fun officialUrl(value: String?): String? {
         if (value.isNullOrBlank() || value.length > 4096 || value.any { it.isISOControl() }) return null
         val uri = try { URI(value) } catch (_: Exception) { return null }
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
@@ -36,7 +36,7 @@ internal object NewMusicFridayArtwork {
         return value.takeIf { host.endsWith(".scdn.co") || host.endsWith(".spotifycdn.com") || host.endsWith(".spotifycdn.net") }
     }
 
-    fun card(artwork: Artwork?, color: String?): Card? {
+    private fun card(artwork: Artwork?, color: String?): Card? {
         val url = artwork?.sources.orEmpty()
             .sortedByDescending { it.width ?: it.height ?: 0L }
             .firstNotNullOfOrNull { officialUrl(it.url) } ?: return null
