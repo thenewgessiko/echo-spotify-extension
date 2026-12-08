@@ -11,7 +11,7 @@ Based on the source revision of TheWinner02's v1.0.4 EAPK (`ead8eb7`).
 - Metadata-only extension; native Spotify audio playback is not enabled. Use a compatible separate provider for playback.
 - Automatic localization in 13 languages, bounded read retries and opt-in diagnostics.
 - Session-local bounded metadata cache and optional Home podcast/audiobook filters.
-- New Music Friday inside the Music tab, with current editorial playlist previews, original Browse category color where available, and no category thumbnail.
+- New Music Friday (account-market edition when found, plus Global) and optional account-specific Release Radar in the Music tab; weekly card colors, no category thumbnails, and current playlist metadata. Release Radar opens the real playlist tracks directly in a feed.
 
 ## Downloads
 

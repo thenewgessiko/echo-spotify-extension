@@ -302,9 +302,10 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     override suspend fun loadPlaylist(playlist: Playlist) =
         when (val type = playlist.id.substringAfter(":").substringBefore(":")) {
             "playlist" -> {
-                val new =
-                    queries.fetchPlaylist(playlist.id).json.data.playlistV2.toPlaylist(cropCovers)!!
-                if (NewMusicFriday.isPlaylist(playlist.id)) new.copy(isEditable = false)
+                val raw = queries.fetchPlaylist(playlist.id).json.data.playlistV2
+                val new = raw.toPlaylist(cropCovers)!!
+                if (NewMusicFriday.isPlaylist(playlist.id) || FridayReleaseCards.isReadOnlyRelease(raw) ||
+                    playlist.extras["thenewgessiko_friday_readonly"] == "true") new.copy(isEditable = false)
                 else new.copy(
                     isEditable = runCatching {
                         val id = getPlaylistId(new)
@@ -550,39 +551,62 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 val shelves = res.toShelves(queries, cropCovers, homeFilter)
                 val chip = home.homeChips?.firstOrNull { it.id == tab?.id }
                 if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel)) {
-                    listOf(newMusicFridayCategory()) + shelves
+                    val colors = FridayReleaseCards.colors()
+                    val radar = if (api.cookie != null) FridayReleaseCards.resolveRadar(
+                        cache = api.metadataCache,
+                        music = res.sectionContainer?.sections,
+                        home = home.sectionContainer?.sections,
+                        browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
+                    ) else null
+                    val friday = newMusicFridayCategory(colors.friday, res.sectionContainer?.sections, home.sectionContainer?.sections)
+                    val cards = if (radar == null) listOf<Shelf>(friday) else listOf<Shelf>(
+                        Shelf.Lists.Categories(
+                            id = "thenewgessiko:spotify:weekly_releases",
+                            title = "",
+                            list = listOf(friday, releaseRadarCategory(radar, colors.radar)),
+                            type = Shelf.Lists.Type.Grid,
+                        )
+                    )
+                    cards + shelves
                 } else shelves
             }.toFeedData()
         }
     }
 
-    // A local category, never passed to queries.home or browsePage.
-    // Read the original Browse category color only on the Music facet, with a bounded
-    // session-local cache. The existing navigation remains available on failure.
-    private suspend fun newMusicFridayCategory(): Shelf.Category {
-        val artwork = NewMusicFridayArtwork.resolve(api.metadataCache) {
-            queries.browseAll().json.data.browseStart.sections
-        }
+    // Local category. No Browse request is needed just to determine its weekly color.
+    private fun newMusicFridayCategory(
+        color: String,
+        music: dev.brahmkshatriya.echo.extension.spotify.models.Sections?,
+        home: dev.brahmkshatriya.echo.extension.spotify.models.Sections?,
+    ): Shelf.Category {
         return Shelf.Category(
             id = NewMusicFriday.CATEGORY_ID,
             title = Localization.text("Friday new releases"),
             image = null,
-            backgroundColor = artwork?.color ?: "#1DB954",
+            backgroundColor = color,
             feed = PagedData.Single<Shelf> {
                 // Fetch current covers when the category opens, not while loading Music.
                 // One unavailable playlist must not prevent the other from appearing.
                 coroutineScope {
-                    NewMusicFriday.playlists.map { entry ->
+                    FridayReleaseCards.resolveEditorial(
+                        music = music, home = home,
+                        country = { queries.accountAttributes().json.data.me.account.country },
+                        browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
+                        search = { query -> queries.searchPlaylist(query, 0).json.data.searchV2.playlists?.items.orEmpty()
+                            .mapNotNull { it.data as? Item.Playlist } },
+                    ).map { entry ->
                         async {
                             val preview = NewMusicFridayArtwork.optionalRead(8_000L) {
                                 queries.fetchPlaylist(entry.uri).json.data.playlistV2
                                     .toPlaylist(cropCovers)?.takeIf { it.id == entry.uri }
                             }
-                            (preview?.copy(isEditable = false) ?: Playlist(
+                            val marker = mapOf("thenewgessiko_friday_readonly" to "true")
+                            (preview?.copy(isEditable = false, extras = preview.extras + marker) ?: Playlist(
                                 id = entry.uri,
                                 title = entry.title,
                                 isEditable = false,
-                                subtitle = "Spotify"
+                                subtitle = "Spotify",
+                                extras = marker
                             )).toShelf()
                         }
                     }.map { it.await() }
@@ -590,6 +614,18 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             }.toFeed()
         )
     }
+
+    // Category navigation opens the actual playlist tracks as a Feed; the host owns
+    // the native playlist screen. Never pass the synthetic category ID to Spotify.
+    private fun releaseRadarCategory(uri: String, color: String): Shelf.Category = Shelf.Category(
+        id = FridayReleaseCards.RADAR_CATEGORY_ID,
+        title = "Release Radar",
+        image = null,
+        backgroundColor = color,
+        feed = loadPlaylistTracks(uri).map<Shelf> { result ->
+            result.getOrThrow().map { track -> track.toShelf() }
+        }.toFeed(Feed.Buttons(showPlayAndShuffle = true)),
+    )
 
     override suspend fun onShare(item: EchoMediaItem): String {
         val type = item.id.substringAfter("spotify:").substringBefore(":")

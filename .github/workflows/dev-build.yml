@@ -23,7 +23,7 @@ jobs:
       - name: Parser, localization, error handling, diagnostics, cache, home and new releases regression tests
         run: |
           chmod +x gradlew
-          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --tests '*SpotifyLocalizationTest' --tests '*SpotifySmartErrorTest' --tests '*SpotifyDiagnosticsTest' --tests '*SpotifyMetadataCacheTest' --tests '*SpotifyHomeCustomizationTest' --tests '*SpotifyNewMusicFridayTest' --tests '*SpotifyFridayArtworkTest' --no-daemon --stacktrace
+          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --tests '*SpotifyLocalizationTest' --tests '*SpotifySmartErrorTest' --tests '*SpotifyDiagnosticsTest' --tests '*SpotifyMetadataCacheTest' --tests '*SpotifyHomeCustomizationTest' --tests '*SpotifyNewMusicFridayTest' --tests '*SpotifyFridayArtworkTest' --tests '*SpotifyFridayReleaseCardsTest' --no-daemon --stacktrace
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
