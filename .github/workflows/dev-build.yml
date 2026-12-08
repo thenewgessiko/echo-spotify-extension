@@ -1,0 +1,42 @@
+name: Spotify DEV
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-37'
+      - name: Parser regression tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --no-daemon --stacktrace
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spotify-DEV-tests
+          path: ext/build/reports/tests/test/
+          if-no-files-found: ignore
+      - name: Build EAPK
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace "-PextVersionName=v1.0.0-dev.${GITHUB_RUN_NUMBER}" -PextUpdateUrl=
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Spotify-DEV.eapk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spotify-DEV
+          path: dist/Spotify-DEV.eapk
+          if-no-files-found: error

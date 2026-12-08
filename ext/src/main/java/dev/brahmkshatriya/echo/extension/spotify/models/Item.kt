@@ -13,6 +13,22 @@ sealed interface Item {
     @SerialName("__typename")
     val typename: String
 
+    // Promotional cards are not playable media. Ignore their payload safely.
+    @Serializable
+    @SerialName("PromotionDefaultNative")
+    data class PromotionDefaultNative(
+        @SerialName("__typename")
+        override val typename: String,
+    ) : Item
+
+    // Fallback for newly introduced API item types.
+    @Serializable
+    @SerialName("UnknownType")
+    data class Unknown(
+        @SerialName("__typename")
+        override val typename: String = "UnknownType",
+    ) : Item
+
     @Serializable
     @SerialName("BrowseSectionContainer")
     data class BrowseSectionContainer(

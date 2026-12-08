@@ -128,6 +128,7 @@ fun Sections.toShelves(
             "HomeFeedBaselineSectionData" -> item.sectionItems?.items
                 ?.firstOrNull()?.content?.data?.toMediaItem(cropCovers)?.toShelf()
 
+            "HomePromotionSectionData" -> null
             else -> null
         }
     }.orEmpty()
@@ -563,6 +564,8 @@ fun Item.toMediaItem(cropCovers: Boolean): EchoMediaItem? {
         is Item.BrowseSpacesHub -> null
         is Item.GenericError -> null
         is Item.DiscoveryFeed -> null
+        is Item.PromotionDefaultNative -> null
+        is Item.Unknown -> null
     }
 }
 

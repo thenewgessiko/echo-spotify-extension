@@ -1,10 +1,18 @@
 package dev.brahmkshatriya.echo.extension.spotify
 
+import dev.brahmkshatriya.echo.extension.spotify.models.Item
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.modules.SerializersModule
+import kotlinx.serialization.modules.polymorphic
 
 class Json {
     val parser = Json {
         ignoreUnknownKeys = true
+        serializersModule = SerializersModule {
+            polymorphic(Item::class) {
+                defaultDeserializer { Item.Unknown.serializer() }
+            }
+        }
     }
 
     inline fun <reified T> encode(data: T) = parser.encodeToString(data)
