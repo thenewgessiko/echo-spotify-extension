@@ -20,10 +20,10 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-36'
-      - name: Parser, localization, error handling, diagnostics, cache and home regression tests
+      - name: Parser, localization, error handling, diagnostics, cache, home and new releases regression tests
         run: |
           chmod +x gradlew
-          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --tests '*SpotifyLocalizationTest' --tests '*SpotifySmartErrorTest' --tests '*SpotifyDiagnosticsTest' --tests '*SpotifyMetadataCacheTest' --tests '*SpotifyHomeCustomizationTest' --no-daemon --stacktrace
+          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --tests '*SpotifyLocalizationTest' --tests '*SpotifySmartErrorTest' --tests '*SpotifyDiagnosticsTest' --tests '*SpotifyMetadataCacheTest' --tests '*SpotifyHomeCustomizationTest' --tests '*SpotifyNewMusicFridayTest' --no-daemon --stacktrace
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4

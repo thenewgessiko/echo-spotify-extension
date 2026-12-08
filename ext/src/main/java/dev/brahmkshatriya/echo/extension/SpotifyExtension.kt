@@ -304,7 +304,8 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             "playlist" -> {
                 val new =
                     queries.fetchPlaylist(playlist.id).json.data.playlistV2.toPlaylist(cropCovers)!!
-                new.copy(
+                if (NewMusicFriday.isPlaylist(playlist.id)) new.copy(isEditable = false)
+                else new.copy(
                     isEditable = runCatching {
                         val id = getPlaylistId(new)
                         queries.editPlaylistMetadata(id, new.title, new.description).json
@@ -546,10 +547,33 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             PagedData.Single {
                 val res = if (tab == null || tab.id == "") home
                 else queries.home(tab.id).json.data?.home ?: return@Single emptyList()
-                res.toShelves(queries, cropCovers, homeFilter)
+                val shelves = res.toShelves(queries, cropCovers, homeFilter)
+                val chip = home.homeChips?.firstOrNull { it.id == tab?.id }
+                if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel)) {
+                    listOf(newMusicFridayCategory()) + shelves
+                } else shelves
             }.toFeedData()
         }
     }
+
+    // A local category, never passed to queries.home or browsePage.
+    // Editorial playlist references are cheap; the existing PlaylistClient loads
+    // current covers, metadata and tracks when the user opens a playlist.
+    private fun newMusicFridayCategory(): Shelf.Category = Shelf.Category(
+        id = NewMusicFriday.CATEGORY_ID,
+        title = Localization.text("Friday new releases"),
+        backgroundColor = "#1DB954",
+        feed = PagedData.Single<Shelf> {
+            NewMusicFriday.playlists.map { entry ->
+                Playlist(
+                    id = entry.uri,
+                    title = entry.title,
+                    isEditable = false,
+                    subtitle = "Spotify"
+                ).toShelf()
+            }
+        }.toFeed()
+    )
 
     override suspend fun onShare(item: EchoMediaItem): String {
         val type = item.id.substringAfter("spotify:").substringBefore(":")
