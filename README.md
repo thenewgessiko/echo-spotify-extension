@@ -13,6 +13,9 @@ Based on the source revision of TheWinner02's v1.0.4 EAPK (`ead8eb7`).
 - Session-local bounded metadata cache and optional Home podcast/audiobook filters.
 - New Music Friday (account-market edition when found, plus Global) and optional account-specific Release Radar in the Music tab; weekly card colors, no category thumbnails, and current playlist metadata. Release Radar opens the real playlist tracks directly in a feed.
 
+- Release Radar uses the original playlist title supplied by Spotify, including localized names.
+- Opening playlists no longer sends an edit-metadata request to probe permissions. Owned playlists retain editing; unknown ownership and non-owned playlists are read-only in the detail screen. The existing explicit playlist editing and add-to-playlist actions are unchanged.
+
 ## Downloads
 
 Stable releases: [GitHub Releases](https://github.com/thenewgessiko/echo-spotify-extension/releases).

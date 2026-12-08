@@ -54,16 +54,16 @@ class SpotifyFridayReleaseCardsTest {
 
     @Test fun liveMusicThenHomePrecedesBrowseAndCachedUri() = runTest {
         val cache = SpotifyMetadataCache()
-        assertEquals(other, FridayReleaseCards.resolveRadar(cache, null, null) { sections(playlist(uri = other)) })
-        assertEquals(radar, FridayReleaseCards.resolveRadar(cache, sections(playlist()), sections(playlist(uri = other))) { error("No browse needed") })
-        assertEquals(radar, FridayReleaseCards.resolveRadar(cache, null, null) { error("No browse needed") })
+        assertEquals(other, FridayReleaseCards.resolveRadar(cache, null, null) { sections(playlist(uri = other)) }?.uri)
+        assertEquals(radar, FridayReleaseCards.resolveRadar(cache, sections(playlist()), sections(playlist(uri = other))) { error("No browse needed") }?.uri)
+        assertEquals(radar, FridayReleaseCards.resolveRadar(cache, null, null) { error("No browse needed") }?.uri)
     }
 
     @Test fun cacheExpiresAndAccountInvalidationPreventsReuse() = runTest {
         var now = 0L
         var calls = 0
         val cache = SpotifyMetadataCache(now = { now })
-        suspend fun read(uri: String) = FridayReleaseCards.resolveRadar(cache, null, null) { calls++; sections(playlist(uri = uri)) }
+        suspend fun read(uri: String) = FridayReleaseCards.resolveRadar(cache, null, null) { calls++; sections(playlist(uri = uri)) }?.uri
         assertEquals(radar, read(radar)); assertEquals(radar, read(other)); assertEquals(1, calls)
         now = 120_000L
         assertEquals(other, read(other)); assertEquals(2, calls)
@@ -76,7 +76,7 @@ class SpotifyFridayReleaseCardsTest {
         assertNull(FridayReleaseCards.resolveRadar(cache, null, null) { error("offline") })
         assertNull(FridayReleaseCards.resolveRadar(cache, null, null) { sections() })
         assertNull(FridayReleaseCards.resolveRadar(cache, null, null) { error("negative cache") })
-        assertEquals(radar, FridayReleaseCards.resolveRadar(cache, sections(playlist()), null) { error("no browse") })
+        assertEquals(radar, FridayReleaseCards.resolveRadar(cache, sections(playlist()), null) { error("no browse") }?.uri)
     }
 
     @Test fun regionalEditionDependsOnAccountCountryAndGlobalNeverChanges() {
@@ -103,6 +103,20 @@ class SpotifyFridayReleaseCardsTest {
         assertEquals(listOf(other, global.uri), result.map { it.uri })
         assertEquals(1, calls)
         assertEquals(listOf(global.uri), FridayReleaseCards.resolveEditorial(null, null, { error("offline") }, { error("no browse") }, { error("no search") }).map { it.uri })
+    }
+
+    @Test fun nativeRadarTitleSurvivesCacheAndLiveRefresh() = runTest {
+        val cache = SpotifyMetadataCache()
+        val name = "Radar de Novidades"
+        val first = FridayReleaseCards.resolveRadar(cache, null, null) { sections(playlist(title = name)) }
+        assertEquals(FridayReleaseCards.Radar(radar, name), first)
+        assertEquals(first, FridayReleaseCards.resolveRadar(cache, null, null) { error("cache expected") })
+        val native = "新歌雷達"
+        val live = FridayReleaseCards.resolveRadar(cache, sections(playlist(title = native)), null) { error("no browse") }
+        assertEquals(FridayReleaseCards.Radar(radar, native), live)
+        assertEquals(live, FridayReleaseCards.resolveRadar(cache, null, null) { error("cache expected") })
+        cache.invalidate(resetStats = true)
+        assertNull(FridayReleaseCards.resolveRadar(cache, null, null) { sections(playlist(official = false)) })
     }
 
     @Test fun cancellationPropagates() = runTest {

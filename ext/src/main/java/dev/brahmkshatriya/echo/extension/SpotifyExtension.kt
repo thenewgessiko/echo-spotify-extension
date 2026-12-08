@@ -307,11 +307,9 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 if (NewMusicFriday.isPlaylist(playlist.id) || FridayReleaseCards.isReadOnlyRelease(raw) ||
                     playlist.extras["thenewgessiko_friday_readonly"] == "true") new.copy(isEditable = false)
                 else new.copy(
-                    isEditable = runCatching {
-                        val id = getPlaylistId(new)
-                        queries.editPlaylistMetadata(id, new.title, new.description).json
-                            .capabilities?.canEditItems
-                    }.getOrNull() ?: false
+                    // Navigation must never submit a playlist mutation to probe permissions.
+                    // Unknown and non-owned playlists stay read-only here.
+                    isEditable = api.cookie != null && SafePlaylistAccess.canEdit(user?.id, raw.ownerV2?.data)
                 )
             }
 
@@ -617,12 +615,12 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     // Category navigation opens the actual playlist tracks as a Feed; the host owns
     // the native playlist screen. Never pass the synthetic category ID to Spotify.
-    private fun releaseRadarCategory(uri: String, color: String): Shelf.Category = Shelf.Category(
+    private fun releaseRadarCategory(radar: FridayReleaseCards.Radar, color: String): Shelf.Category = Shelf.Category(
         id = FridayReleaseCards.RADAR_CATEGORY_ID,
-        title = "Release Radar",
+        title = radar.title,
         image = null,
         backgroundColor = color,
-        feed = loadPlaylistTracks(uri).map<Shelf> { result ->
+        feed = loadPlaylistTracks(radar.uri).map<Shelf> { result ->
             result.getOrThrow().map { track -> track.toShelf() }
         }.toFeed(Feed.Buttons(showPlayAndShuffle = true)),
     )

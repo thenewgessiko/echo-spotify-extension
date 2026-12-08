@@ -54,8 +54,25 @@ internal object FridayReleaseCards {
 
     private fun normalized(s: String?) = s.orEmpty().trim().lowercase(Locale.ROOT)
 
-    fun findRadar(vararg sections: Sections?): String? = candidates(*sections)
-        .firstOrNull { official(it) && NewMusicFriday.normalizeLabel(it.name) in radarNames }?.uri
+    data class Radar(val uri: String, val title: String)
+
+    private fun findRadarEntry(vararg sections: Sections?): Radar? = candidates(*sections)
+        .firstNotNullOfOrNull { item ->
+            val uri = item.uri ?: return@firstNotNullOfOrNull null
+            val title = item.name ?: return@firstNotNullOfOrNull null
+            if (official(item) && NewMusicFriday.normalizeLabel(title) in radarNames) Radar(uri, title) else null
+        }
+
+    fun findRadar(vararg sections: Sections?): String? = findRadarEntry(*sections)?.uri
+
+    // Preserve the server's display name exactly; normalization is for matching only.
+    private fun encodeRadar(radar: Radar): ByteArray = "${radar.uri}\n${radar.title}".toByteArray(Charsets.UTF_8)
+    private fun decodeRadar(value: String): Radar? {
+        val parts = value.split('\n', limit = 2)
+        if (parts.size != 2 || !playlistUri.matches(parts[0]) ||
+            NewMusicFriday.normalizeLabel(parts[1]) !in radarNames) return null
+        return Radar(parts[0], parts[1])
+    }
 
     private val global = NewMusicFriday.playlists.last()
     private val italy = NewMusicFriday.playlists.first()
@@ -133,22 +150,22 @@ internal object FridayReleaseCards {
         music: Sections?,
         home: Sections?,
         browse: suspend () -> Sections?,
-    ): String? {
-        val key = SpotifyMetadataCache.Key("Release Radar discovery", Locale.getDefault().toLanguageTag(), "account-home")
+    ): Radar? {
+        val key = SpotifyMetadataCache.Key("Release Radar discovery", Locale.getDefault().toLanguageTag(), "account-home-v2")
         val lookup = cache.lookup(key)
-        findRadar(music, home)?.let { uri ->
-            cache.put(lookup.ticket, uri.toByteArray(Charsets.UTF_8), 120_000L)
-            return uri
+        findRadarEntry(music, home)?.let { radar ->
+            cache.put(lookup.ticket, encodeRadar(radar), 120_000L)
+            return radar
         }
         lookup.bytes?.toString(Charsets.UTF_8)?.let { cached ->
-            if (playlistUri.matches(cached)) return cached
             if (cached == "-") return null
+            decodeRadar(cached)?.let { return it }
             cache.discard(lookup.ticket)
         }
         val page = NewMusicFridayArtwork.optionalRead(4_500L, browse) ?: return null
-        val uri = findRadar(page)
+        val radar = findRadarEntry(page)
         // Short negative cache only for a successful response with no matching playlist.
-        cache.put(lookup.ticket, (uri ?: "-").toByteArray(Charsets.UTF_8), if (uri == null) 30_000L else 120_000L)
-        return uri
+        cache.put(lookup.ticket, radar?.let(::encodeRadar) ?: "-".toByteArray(Charsets.UTF_8), if (radar == null) 30_000L else 120_000L)
+        return radar
     }
 }
