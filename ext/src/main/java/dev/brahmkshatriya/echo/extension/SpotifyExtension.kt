@@ -302,9 +302,11 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     override suspend fun loadPlaylist(playlist: Playlist) =
         when (val type = playlist.id.substringAfter(":").substringBefore(":")) {
             "playlist" -> {
-                val new =
-                    queries.fetchPlaylist(playlist.id).json.data.playlistV2.toPlaylist(cropCovers)!!
-                if (NewMusicFriday.isPlaylist(playlist.id)) new.copy(isEditable = false)
+                val raw = queries.fetchPlaylist(playlist.id).json.data.playlistV2
+                val new = raw.toPlaylist(cropCovers)!!
+                if (NewMusicFriday.isPlaylist(playlist.id) || NewMusicFridayDiscovery.isEditorial(raw) ||
+                    playlist.extras["thenewgessiko_friday_readonly"] == "true")
+                    new.copy(isEditable = false, extras = new.extras + ("thenewgessiko_friday_readonly" to "true"))
                 else new.copy(
                     isEditable = runCatching {
                         val id = getPlaylistId(new)
@@ -550,39 +552,49 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 val shelves = res.toShelves(queries, cropCovers, homeFilter)
                 val chip = home.homeChips?.firstOrNull { it.id == tab?.id }
                 if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel)) {
-                    listOf(newMusicFridayCategory()) + shelves
+                    listOf(newMusicFridayCategory(home.sectionContainer?.sections, res.sectionContainer?.sections)) + shelves
                 } else shelves
             }.toFeedData()
         }
     }
 
-    // A local category, never passed to queries.home or browsePage.
-    // Read the original Browse artwork only on the Music facet, with a bounded
-    // session-local cache. The existing navigation remains available on failure.
-    private suspend fun newMusicFridayCategory(): Shelf.Category {
-        val artwork = NewMusicFridayArtwork.resolve(api.metadataCache) {
+    // Discover official editorial / personalized playlists for the current account.
+    // The local category ID never goes to Spotify. No host-app or Combine changes.
+    private suspend fun newMusicFridayCategory(
+        home: dev.brahmkshatriya.echo.extension.spotify.models.Sections?,
+        music: dev.brahmkshatriya.echo.extension.spotify.models.Sections?,
+    ): Shelf.Category {
+        val selection = NewMusicFridayDiscovery.resolve(
+            cache = api.metadataCache, home = home, music = music,
+            country = { queries.accountAttributes().json.data.me.account.country },
+            browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
+            loadPlaylist = { uri -> queries.fetchPlaylist(uri).json.data.playlistV2 },
+        )
+        val artwork = selection.friday.art ?: NewMusicFridayArtwork.resolve(api.metadataCache) {
             queries.browseAll().json.data.browseStart.sections
         }
         return Shelf.Category(
             id = NewMusicFriday.CATEGORY_ID,
-            title = Localization.text("Friday new releases"),
-            image = artwork?.url?.toImageHolder(),
-            backgroundColor = artwork?.color ?: "#1DB954",
+            title = "New Music Friday",
+            // Experimental crop: the host still owns icon sizing and background layout.
+            image = artwork?.url?.toImageHolder(crop = true),
+            backgroundColor = NewMusicFridayDiscovery.accent(artwork?.color),
             feed = PagedData.Single<Shelf> {
-                // Fetch current covers when the category opens, not while loading Music.
-                // One unavailable playlist must not prevent the other from appearing.
                 coroutineScope {
-                    NewMusicFriday.playlists.map { entry ->
+                    listOfNotNull(selection.friday, selection.radar).map { entry ->
                         async {
                             val preview = NewMusicFridayArtwork.optionalRead(8_000L) {
                                 queries.fetchPlaylist(entry.uri).json.data.playlistV2
                                     .toPlaylist(cropCovers)?.takeIf { it.id == entry.uri }
                             }
-                            (preview?.copy(isEditable = false) ?: Playlist(
+                            val marker = mapOf("thenewgessiko_friday_readonly" to "true")
+                            (preview?.copy(isEditable = false, extras = preview.extras + marker) ?: Playlist(
                                 id = entry.uri,
                                 title = entry.title,
                                 isEditable = false,
-                                subtitle = "Spotify"
+                                subtitle = "Spotify",
+                                cover = entry.art?.url?.toImageHolder(crop = cropCovers),
+                                extras = marker
                             )).toShelf()
                         }
                     }.map { it.await() }

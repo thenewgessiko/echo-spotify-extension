@@ -25,9 +25,9 @@ class SpotifyNewMusicFridayTest {
     }
 
     @Test fun stableOfficialPlaylistUrisAndOrder() {
-        assertEquals(listOf("spotify:playlist:37i9dQZF1DWVKDF4ycOESi", "spotify:playlist:37i9dQZF1DX4JAvHpjipBk"), NewMusicFriday.playlists.map { it.uri })
-        assertEquals(listOf("New Music Friday Italia", "New Music Friday"), NewMusicFriday.playlists.map { it.title })
-        assertEquals(2, NewMusicFriday.playlists.map { it.uri }.distinct().size)
+        assertEquals(listOf(NewMusicFridayDiscovery.GLOBAL), NewMusicFriday.playlists.map { it.uri })
+        assertEquals(listOf("New Music Friday"), NewMusicFriday.playlists.map { it.title })
+        assertEquals(1, NewMusicFriday.playlists.map { it.uri }.distinct().size)
         assertTrue(NewMusicFriday.playlists.all { NewMusicFriday.isPlaylist(it.uri) })
         assertFalse(NewMusicFriday.isPlaylist("spotify:playlist:unrelated"))
         assertFalse(NewMusicFriday.isPlaylist(NewMusicFriday.CATEGORY_ID))
