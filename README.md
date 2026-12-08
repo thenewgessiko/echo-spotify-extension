@@ -8,7 +8,10 @@ Based on the source revision of TheWinner02's v1.0.4 EAPK (`ead8eb7`).
 - Spotify metadata, browsing and integration with Echo.
 - Native promotional cards are recognized without interrupting the Home feed.
 - Unknown polymorphic item types are skipped instead of breaking known media items.
-- Original authentication and playback code retained unchanged from the selected base.
+- Metadata-only extension; native Spotify audio playback is not enabled. Use a compatible separate provider for playback.
+- Automatic localization in 13 languages, bounded read retries and opt-in diagnostics.
+- Session-local bounded metadata cache and optional Home podcast/audiobook filters.
+- New Music Friday inside the Music tab, with current editorial playlist previews and original Browse category artwork where available.
 
 ## Downloads
 
@@ -17,10 +20,10 @@ Development builds: [GitHub Actions](https://github.com/thenewgessiko/echo-spoti
 
 ## Development
 
-- `dev`: snapshot builds and targeted offline parser regression tests.
+- `dev`: manually installed snapshot builds and offline regression tests.
 - `main`: stable-version build artifacts; releases are published manually after testing.
 - The current workflows build debug-signed EAPK artifacts with the original extension ID `spotify`.
-- The Android module uses SDK 37 and the upstream Gradle/Kotlin toolchain. The selected revision no longer declares a private AAR dependency in Gradle.
+- The Android module uses compile/target SDK 36 and the upstream Gradle/Kotlin toolchain. The selected revision no longer declares a private AAR dependency in Gradle.
 
 ## Credits
 

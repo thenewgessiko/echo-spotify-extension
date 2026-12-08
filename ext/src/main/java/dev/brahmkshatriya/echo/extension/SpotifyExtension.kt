@@ -557,23 +557,39 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     }
 
     // A local category, never passed to queries.home or browsePage.
-    // Editorial playlist references are cheap; the existing PlaylistClient loads
-    // current covers, metadata and tracks when the user opens a playlist.
-    private fun newMusicFridayCategory(): Shelf.Category = Shelf.Category(
-        id = NewMusicFriday.CATEGORY_ID,
-        title = Localization.text("Friday new releases"),
-        backgroundColor = "#1DB954",
-        feed = PagedData.Single<Shelf> {
-            NewMusicFriday.playlists.map { entry ->
-                Playlist(
-                    id = entry.uri,
-                    title = entry.title,
-                    isEditable = false,
-                    subtitle = "Spotify"
-                ).toShelf()
-            }
-        }.toFeed()
-    )
+    // Read the original Browse artwork only on the Music facet, with a bounded
+    // session-local cache. The existing navigation remains available on failure.
+    private suspend fun newMusicFridayCategory(): Shelf.Category {
+        val artwork = NewMusicFridayArtwork.resolve(api.metadataCache) {
+            queries.browseAll().json.data.browseStart.sections
+        }
+        return Shelf.Category(
+            id = NewMusicFriday.CATEGORY_ID,
+            title = Localization.text("Friday new releases"),
+            image = artwork?.url?.toImageHolder(),
+            backgroundColor = artwork?.color ?: "#1DB954",
+            feed = PagedData.Single<Shelf> {
+                // Fetch current covers when the category opens, not while loading Music.
+                // One unavailable playlist must not prevent the other from appearing.
+                coroutineScope {
+                    NewMusicFriday.playlists.map { entry ->
+                        async {
+                            val preview = NewMusicFridayArtwork.optionalRead(8_000L) {
+                                queries.fetchPlaylist(entry.uri).json.data.playlistV2
+                                    .toPlaylist(cropCovers)?.takeIf { it.id == entry.uri }
+                            }
+                            (preview?.copy(isEditable = false) ?: Playlist(
+                                id = entry.uri,
+                                title = entry.title,
+                                isEditable = false,
+                                subtitle = "Spotify"
+                            )).toShelf()
+                        }
+                    }.map { it.await() }
+                }
+            }.toFeed()
+        )
+    }
 
     override suspend fun onShare(item: EchoMediaItem): String {
         val type = item.id.substringAfter("spotify:").substringBefore(":")

@@ -8,8 +8,8 @@ internal object NewMusicFriday {
 
     data class EditorialPlaylist(val uri: String, val title: String)
 
-    // Official Spotify editorial playlists. The catalog is loaded on selection,
-    // not frozen into the extension or queried while displaying the Home.
+    // Official Spotify editorial playlists. Current previews load inside the
+    // Friday category; tracks still load only when a playlist is opened.
     val playlists = listOf(
         EditorialPlaylist("spotify:playlist:37i9dQZF1DWVKDF4ycOESi", "New Music Friday Italia"),
         EditorialPlaylist("spotify:playlist:37i9dQZF1DX4JAvHpjipBk", "New Music Friday"),
