@@ -96,6 +96,18 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 cropCovers
             ),
             SettingSwitch(
+                Localization.text("Hide podcasts from Home"),
+                "spotify_home_hide_podcasts",
+                Localization.text("Hide podcast shows and episodes only in Home"),
+                false
+            ),
+            SettingSwitch(
+                Localization.text("Hide audiobooks from Home"),
+                "spotify_home_hide_audiobooks",
+                Localization.text("Hide audiobooks and chapters only in Home"),
+                false
+            ),
+            SettingSwitch(
                 Localization.text("Diagnostic Mode (DEV)"),
                 "spotify_diagnostics",
                 Localization.text("Log API requests, timing, retries and errors"),
@@ -522,13 +534,19 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     override suspend fun loadHomeFeed(): Feed<Shelf> {
         val home = queries.home(null).json.data?.home ?: return Feed(emptyList()) { PagedData.Single { emptyList<Shelf>() }.toFeedData() }
+        val homeFilter = HomeContentFilter(
+            hidePodcasts = setting.getBoolean("spotify_home_hide_podcasts") == true,
+            hideAudiobooks = setting.getBoolean("spotify_home_hide_audiobooks") == true
+        )
         val tabs = if (api.cookie == null) emptyList() else
-            listOf(Tab("", Localization.text("All"))) + home.homeChips?.toTabs().orEmpty()
+            listOf(Tab("", Localization.text("All"))) + home.homeChips
+                ?.filter { homeFilter.allowsChip(it.id, it.label?.transformedLabel) }
+                ?.toTabs().orEmpty()
         return Feed(tabs) { tab ->
             PagedData.Single {
                 val res = if (tab == null || tab.id == "") home
                 else queries.home(tab.id).json.data?.home ?: return@Single emptyList()
-                res.toShelves(queries, cropCovers)
+                res.toShelves(queries, cropCovers, homeFilter)
             }.toFeedData()
         }
     }

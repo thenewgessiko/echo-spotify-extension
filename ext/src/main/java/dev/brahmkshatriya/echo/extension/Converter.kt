@@ -58,9 +58,12 @@ fun List<HomeFeed.Chip>.toTabs() = mapNotNull {
     Tab(id, Localization.label(label))
 }
 
-fun HomeFeed.Home.toShelves(queries: Queries, cropCovers: Boolean): List<Shelf> {
+fun HomeFeed.Home.toShelves(
+    queries: Queries, cropCovers: Boolean, homeFilter: HomeContentFilter? = null
+): List<Shelf> {
     return sectionContainer?.sections?.toShelves(
-        queries, cropCovers, greeting?.transformedLabel ?: Localization.text("What's on your mind?")
+        queries, cropCovers, greeting?.transformedLabel ?: Localization.text("What's on your mind?"),
+        homeFilter = homeFilter
     ).orEmpty()
 }
 
@@ -69,10 +72,13 @@ fun Sections.toShelves(
     cropCovers: Boolean,
     emptyTitle: String? = null,
     token: String? = null,
+    homeFilter: HomeContentFilter? = null,
 ): List<Shelf> {
     return items?.mapNotNull { item ->
         item.data ?: return@mapNotNull null
         val typename = item.data.typename
+        if (homeFilter?.hideSection(typename, item.sectionItems) == true) return@mapNotNull null
+        val visibleItems = homeFilter?.visibleItems(item.sectionItems?.items) ?: item.sectionItems?.items
         if (typename == "BrowseRelatedSectionData")
             return@mapNotNull item.toCategory(queries, cropCovers)
 
@@ -85,7 +91,7 @@ fun Sections.toShelves(
                     id = uri,
                     title = title,
                     subtitle = subtitle,
-                    list = item.sectionItems?.items?.mapNotNull { it.content.toMediaItem(cropCovers) }.orEmpty(),
+                    list = visibleItems?.mapNotNull { it.content.toMediaItem(cropCovers) }.orEmpty(),
                 )
 
             "HomeGenericSectionData", "HomeSpotlightSectionData" ->
@@ -93,12 +99,13 @@ fun Sections.toShelves(
                     id = uri,
                     title = title,
                     subtitle = subtitle,
-                    list = item.sectionItems?.items?.mapNotNull { it.content.toMediaItem(cropCovers) }.orEmpty(),
+                    list = visibleItems?.mapNotNull { it.content.toMediaItem(cropCovers) }.orEmpty(),
                     more = if ((item.sectionItems?.totalCount ?: 0) > 3) paged<Shelf> { offset ->
                         val sectionItem = queries.homeSection(uri, token, offset).json
                             .data.homeSections.sections.firstOrNull()?.sectionItems
                         val next = sectionItem?.pagingInfo?.nextOffset
-                        val shelves = sectionItem?.items?.mapNotNull {
+                        val pageItems = homeFilter?.visibleItems(sectionItem?.items) ?: sectionItem?.items
+                        val shelves = pageItems?.mapNotNull {
                             it.content.toMediaItem(cropCovers)?.toShelf()
                         }.orEmpty()
                         shelves to next
@@ -121,12 +128,14 @@ fun Sections.toShelves(
                 id = uri,
                 title = title,
                 subtitle = subtitle,
-                list = item.sectionItems?.items?.mapNotNull { it.content.toMediaItem(cropCovers) }.orEmpty(),
+                list = visibleItems?.mapNotNull { it.content.toMediaItem(cropCovers) }.orEmpty(),
                 type = Shelf.Lists.Type.Grid
             )
 
             "HomeFeedBaselineSectionData" -> item.sectionItems?.items
-                ?.firstOrNull()?.content?.data?.toMediaItem(cropCovers)?.toShelf()
+                ?.firstOrNull()?.content?.data
+                ?.takeIf { homeFilter?.allows(it) != false }
+                ?.toMediaItem(cropCovers)?.toShelf()
 
             "HomePromotionSectionData" -> null
             else -> null
