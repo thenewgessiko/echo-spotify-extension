@@ -52,7 +52,7 @@ internal class SpotifyMetadataCache(
             it.remove()
             evictions++
         }
-        entries[ticket.key] = Entry(bytes.copyOf(), now(), ttlMs.coerceAtMost(120_000L))
+        entries[ticket.key] = Entry(bytes.copyOf(), now(), ttlMs.coerceAtMost(ttlLimitMs(ticket.key.operation)))
         totalBytes += bytes.size
     }
 
@@ -75,6 +75,13 @@ internal class SpotifyMetadataCache(
     }
 
     companion object {
+        fun ttlLimitMs(operation: String): Long = when (operation) {
+            "getAlbum", "queryArtistOverview" -> 300_000L
+            "getTrack" -> 180_000L
+            "Extended metadata" -> 120_000L
+            else -> 120_000L
+        }
+
         private val id = Regex("[A-Za-z0-9]{22}")
         fun supports(operation: String, uri: String): Boolean {
             val type = when (operation) {

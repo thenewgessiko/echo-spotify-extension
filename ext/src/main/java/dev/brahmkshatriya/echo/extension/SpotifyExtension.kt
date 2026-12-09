@@ -42,6 +42,7 @@ import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.settings.Setting
 import dev.brahmkshatriya.echo.common.settings.SettingCategory
+import dev.brahmkshatriya.echo.common.settings.SettingOnClick
 import dev.brahmkshatriya.echo.common.settings.SettingTextInput
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
@@ -92,12 +93,16 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 "crop_covers",
                 Localization.text("Whether to crop artist and users images to fill the whole circle"),
                 cropCovers
-            )
+            ),
+            SettingOnClick(
+                HomeCustomizationLabels.text("Clear metadata cache"),
+                "spotify_clear_metadata_cache",
+                HomeCustomizationLabels.text("Clear cached metadata and cache counters without signing out"),
+            ) { api.metadataCache.invalidate(resetStats = true) }
         )
         val home = listOf<Setting>(
             homeSwitch("Show New Music Friday", "spotify_home_show_friday", "Show regional and global new releases in Music", true),
             homeSwitch("Show Release Radar", "spotify_home_show_radar", "Show your personal new releases in Music", true),
-            homeSwitch("Show recently played", "spotify_home_show_recent", "Keep recognized recently played sections in Home", true),
             SettingSwitch(
                 Localization.text("Hide podcasts from Home"),
                 "spotify_home_hide_podcasts",
@@ -146,7 +151,6 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     private fun homePresentation() = HomePresentation(
         showFriday = setting.getBoolean("spotify_home_show_friday") != false,
         showRadar = setting.getBoolean("spotify_home_show_radar") != false,
-        showRecent = setting.getBoolean("spotify_home_show_recent") != false,
         hideRecommended = setting.getBoolean("spotify_home_hide_recommended") == true,
     )
 

@@ -25,6 +25,7 @@ class SpotifyApi {
     val json = Json()
 
     private val webMutex = Mutex()
+    private val authBackoff = SpotifyAuthBackoff()
     val web = TokenManagerDesktop(this)
 
     @Volatile var settings: Settings? = null
@@ -42,12 +43,14 @@ class SpotifyApi {
     val cookie get() = _cookie
     private var _cookie: String? = null
     fun setCookie(cookie: String?) {
+        authBackoff.reset()
         invalidateSharedReads()
         metadataCache.invalidate(resetStats = true)
         diagnostics.clear()
         _cookie = cookie
         synchronized(web) { web.clear() }
         clientTokenManager.clear()
+        authBackoff.reset()
         metadataCache.invalidate(resetStats = true)
         invalidateSharedReads()
     }
@@ -237,7 +240,7 @@ class SpotifyApi {
             else -> false
         }
         if (complete && locale == java.util.Locale.getDefault().toLanguageTag()) {
-            metadataCache.put(lookup.ticket, result.raw.toByteArray(Charsets.UTF_8), 120_000L)
+            metadataCache.put(lookup.ticket, result.raw.toByteArray(Charsets.UTF_8), SpotifyMetadataCache.ttlLimitMs(operationName))
         }
         return result
     }
@@ -267,7 +270,7 @@ class SpotifyApi {
     // Only cache complete, successfully parsed track metadata, respecting explicit TTLs.
     // The existing response includes audio-file descriptors, not audio bytes or keys.
     private fun trackMetadataTtl(result: BatchedExtensionResponse, uri: String): Long? {
-        var ttlSeconds = 60L
+        var ttlSeconds = 120L
         val kinds = listOf(ExtendedMetadataProto.ExtensionKind.TRACK_V4, ExtendedMetadataProto.ExtensionKind.AUDIO_FILES)
         for (kind in kinds) {
             val array = result.extendedMetadataList.firstOrNull { it.extensionKind == kind } ?: return null
@@ -359,7 +362,7 @@ class SpotifyApi {
     suspend fun callGetBody(request: Request, retryRead: Boolean = false, diagnosticOperation: String = "HTTP metadata"): String =
         diagnostics.observe(diagnosticOperation) { ticket ->
             runCatching {
-                webMutex.withLock { web.getToken() }
+                getWebAccessToken()
                 clientTokenManager.ensureValid()
             }.getOrElse {
                 val id = userId
@@ -378,7 +381,7 @@ class SpotifyApi {
 
     suspend fun callGetBodyBytes(request: Request): ByteArray = diagnostics.observe("Extended metadata") {
         runCatching {
-            webMutex.withLock { web.getToken() }
+            getWebAccessToken()
             clientTokenManager.ensureValid()
         }.getOrElse {
             val id = userId
@@ -418,14 +421,14 @@ class SpotifyApi {
     }
 
     suspend fun getWebAccessToken(): String {
-        return webMutex.withLock { web.getToken() }
+        return webMutex.withLock { authBackoff.acquire { web.getToken() } }
     }
 
     suspend fun followPlaylist(playlistId: String, shouldFollow: Boolean): Unit = diagnostics.observe("Playlist follow") {
         metadataCache.invalidate()
         try {
             runCatching {
-                webMutex.withLock { web.getToken() }
+                getWebAccessToken()
                 clientTokenManager.ensureValid()
             }
             val url = "https://api.spotify.com/v1/playlists/$playlistId/followers"
@@ -450,6 +453,7 @@ class SpotifyApi {
         val changed = userId != id
         userId = id
         if (changed) {
+            authBackoff.reset()
             metadataCache.invalidate(resetStats = true)
             invalidateSharedReads()
         }

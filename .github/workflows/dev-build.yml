@@ -23,7 +23,7 @@ jobs:
       - name: Parser, localization, error handling, diagnostics, cache, home and new releases regression tests
         run: |
           chmod +x gradlew
-          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --tests '*SpotifyLocalizationTest' --tests '*SpotifySmartErrorTest' --tests '*SpotifyDiagnosticsTest' --tests '*SpotifyMetadataCacheTest' --tests '*SpotifyHomeCustomizationTest' --tests '*SpotifyNewMusicFridayTest' --tests '*SpotifyFridayArtworkTest' --tests '*SpotifyFridayReleaseCardsTest' --tests '*SpotifySafePlaylistAccessTest' --tests '*SpotifyRequestManagerTest' --tests '*SpotifySmartSearchTest' --tests '*SpotifyAdvancedHomeTest' --no-daemon --stacktrace
+          ./gradlew :ext:test --tests '*SpotifyHomeDecodeTest' --tests '*SpotifyLocalizationTest' --tests '*SpotifySmartErrorTest' --tests '*SpotifyDiagnosticsTest' --tests '*SpotifyMetadataCacheTest' --tests '*SpotifyHomeCustomizationTest' --tests '*SpotifyNewMusicFridayTest' --tests '*SpotifyFridayArtworkTest' --tests '*SpotifyFridayReleaseCardsTest' --tests '*SpotifySafePlaylistAccessTest' --tests '*SpotifyRequestManagerTest' --tests '*SpotifySmartSearchTest' --tests '*SpotifyAdvancedHomeTest' --tests '*SpotifyCacheAuthTest' --no-daemon --stacktrace
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -33,7 +33,7 @@ jobs:
           if-no-files-found: ignore
       - name: Build EAPK
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace "-PextVersionName=v1.0.1-dev.3" -PextUpdateUrl=
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace "-PextVersionName=v1.0.1-dev.4" -PextUpdateUrl=
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/Spotify-DEV.eapk
       - uses: actions/upload-artifact@v4

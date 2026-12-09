@@ -38,6 +38,7 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
     }
 
     private fun category(failure: Exception): String = when (failure) {
+        is SpotifyAuthenticationUnavailable -> if (failure.coolingDown) "Authentication cooldown" else "Authentication temporarily unavailable"
         is SpotifyHttpFailure -> "HTTP ${failure.status}"
         is SocketTimeoutException -> "Timeout"
         is UnknownHostException -> "DNS error"

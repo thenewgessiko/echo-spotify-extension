@@ -4,13 +4,11 @@ package dev.brahmkshatriya.echo.extension
 class HomePresentation(
     val showFriday: Boolean = true,
     val showRadar: Boolean = true,
-    val showRecent: Boolean = true,
     val hideRecommended: Boolean = false,
 ) {
     fun hideSection(typename: String?, title: String?): Boolean {
         if (typename !in nativeSections) return false
-        return (!showRecent && HomeCustomizationLabels.isRecent(title)) ||
-            (hideRecommended && HomeCustomizationLabels.isRecommended(title))
+        return hideRecommended && HomeCustomizationLabels.isRecommended(title)
     }
 
     /** Lazy factories: a disabled card must not trigger discovery or metadata I/O. */
