@@ -45,6 +45,7 @@ import dev.brahmkshatriya.echo.common.settings.SettingTextInput
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat
+import dev.brahmkshatriya.echo.extension.spotify.CanvasDiagnosticOutcome
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat.FLAC_FLAC
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat.FLAC_FLAC_24BIT
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat.OGG_VORBIS_160
@@ -59,6 +60,7 @@ import dev.brahmkshatriya.echo.extension.spotify.models.ArtistOverview
 import dev.brahmkshatriya.echo.extension.spotify.models.GetAlbum
 import dev.brahmkshatriya.echo.extension.spotify.models.Item
 import dev.brahmkshatriya.echo.extension.spotify.models.UserProfileView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
@@ -281,13 +283,34 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     override suspend fun loadTrack(track: Track, isDownload: Boolean): Track = coroutineScope {
         val hasPremium = hasPremium()
-        val canvas =
-            if (showCanvas) async { queries.canvas(track.id).json.toStreamable() } else null
-        queries.extendedMetadata(track.id).toTrack(
-            hasPremium, false, showWidevineStreams, canvas?.await()
+        val canvasEnabled = showCanvas
+        val ticket = api.diagnostics.begin()
+        val canvas = if (canvasEnabled) async {
+            try {
+                // The original request and converter are deliberately unchanged.
+                val response = queries.canvas(track.id).json
+                val stream = response.toStreamable()
+                stream to CanvasDiagnosticOutcome.inspect(response)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                api.diagnostics.canvasResult(ticket, CanvasDiagnosticOutcome.REQUEST_FAILED, null, null)
+                throw failure
+            }
+        } else null
+        val metadata = queries.extendedMetadata(track.id)
+        val result = canvas?.await()
+        metadata.toTrack(
+            hasPremium, false, showWidevineStreams, result?.first
         ).copy(
             isExplicit = track.isExplicit
-        )
+        ).also { loaded ->
+            api.diagnostics.canvasResult(
+                ticket, result?.second ?: CanvasDiagnosticOutcome.DISABLED,
+                result?.first != null,
+                loaded.streamables.count { it.type == Streamable.MediaType.Background }
+            )
+        }
     }
 
     private suspend fun createRadio(id: String): Radio {
