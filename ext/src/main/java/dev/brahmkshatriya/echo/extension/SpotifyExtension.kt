@@ -198,22 +198,22 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             when (tab?.id) {
                 "ARTISTS" -> paged {
                     queries.searchArtist(query, it).json.data.searchV2.artists
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "TRACKS" -> paged {
                     queries.searchTrack(query, it).json.data.searchV2.tracksV2
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "ALBUMS" -> paged {
                     queries.searchAlbum(query, it).json.data.searchV2.albumsV2
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "PLAYLISTS" -> paged {
                     queries.searchPlaylist(query, it).json.data.searchV2.playlists
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "GENRES" -> paged {
@@ -223,11 +223,11 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
                 "EPISODES" -> paged {
                     queries.searchFullEpisodes(query, it).json.data.searchV2.episodes
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "USERS" -> paged {
-                    queries.searchUser(query, it).json.data.searchV2.users.toItemShelves(cropCovers)
+                    queries.searchUser(query, it).json.data.searchV2.users.toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 else -> shelves

@@ -634,14 +634,14 @@ fun SearchDesktop.SearchV2.toShelvesAndTabs(
 
     val shelves = listOfNotNull(
         topResultsV2?.itemsV2?.firstOrNull()?.item?.toMediaItem(cropCovers)?.toShelf(),
-        tracksV2?.items?.toTrackShelf("${query}_songs", Localization.text("Songs"), cropCovers),
-        topResultsV2?.featured?.toMediaShelf("${query}_featured", Localization.text("Featured"), cropCovers),
-        artists?.toMediaShelf("${query}_artists", Localization.text("Artists"), cropCovers),
-        albumsV2?.toMediaShelf("${query}_albums", Localization.text("Albums"), cropCovers),
-        playlists?.toMediaShelf("${query}_playlists", Localization.text("Playlists"), cropCovers),
-        podcasts?.toMediaShelf("${query}_podcasts", Localization.text("Podcasts"), cropCovers),
-        episodes?.toMediaShelf("${query}_episodes", Localization.text("Episodes"), cropCovers),
-        users?.toMediaShelf("${query}_users", Localization.text("Users"), cropCovers),
+        tracksV2?.items?.toTrackShelf("${query}_songs", Localization.text("Songs"), cropCovers, query),
+        topResultsV2?.featured?.toMediaShelf("${query}_featured", Localization.text("Featured"), cropCovers, query),
+        artists?.toMediaShelf("${query}_artists", Localization.text("Artists"), cropCovers, query),
+        albumsV2?.toMediaShelf("${query}_albums", Localization.text("Albums"), cropCovers, query),
+        playlists?.toMediaShelf("${query}_playlists", Localization.text("Playlists"), cropCovers, query),
+        podcasts?.toMediaShelf("${query}_podcasts", Localization.text("Podcasts"), cropCovers, query),
+        episodes?.toMediaShelf("${query}_episodes", Localization.text("Episodes"), cropCovers, query),
+        users?.toMediaShelf("${query}_users", Localization.text("Users"), cropCovers, query),
         genres?.toCategoryShelf("${query}_genres", Localization.text("Genres"), queries, cropCovers)
     )
     return PagedData.Single { shelves } to tabs.filter { it.id !in filteredCategory }
@@ -660,24 +660,24 @@ private fun SearchDesktop.SearchItems.toCategoryShelf(
     )
 }
 
-fun SearchDesktop.SearchItems?.toItemShelves(cropCovers: Boolean): Pair<List<Shelf>, Long?> {
-    if (this == null || items == null) return emptyList<Shelf>() to null
-    val items = items
-    val next = pagingInfo?.nextOffset
-    return items.mapNotNull { item ->
-        item.data?.toMediaItem(cropCovers)?.toShelf()
-    } to next
-}
-
-fun SearchDesktop.TracksV2?.toItemShelves(
-    cropCovers: Boolean,
+fun SearchDesktop.SearchItems?.toItemShelves(
+    cropCovers: Boolean, query: String? = null, prioritize: Boolean = true,
 ): Pair<List<Shelf>, Long?> {
     if (this == null || items == null) return emptyList<Shelf>() to null
     val items = items
     val next = pagingInfo?.nextOffset
-    return items.mapNotNull { item ->
-        item.item?.data?.toTrack(cropCovers)?.toShelf()
-    } to next
+    val media = items.mapNotNull { item -> item.data?.toMediaItem(cropCovers) }
+    return SpotifySmartSearch.media(media, query, prioritize).map { it.toShelf() } to next
+}
+
+fun SearchDesktop.TracksV2?.toItemShelves(
+    cropCovers: Boolean, query: String? = null, prioritize: Boolean = true,
+): Pair<List<Shelf>, Long?> {
+    if (this == null || items == null) return emptyList<Shelf>() to null
+    val items = items
+    val next = pagingInfo?.nextOffset
+    val media = items.mapNotNull { item -> item.item?.data?.toTrack(cropCovers) }
+    return SpotifySmartSearch.media(media, query, prioritize).map { it.toShelf() } to next
 }
 
 fun SearchDesktop.SearchItems?.toCategoryShelves(
@@ -709,15 +709,15 @@ private fun Wrapper.toGenreCategory(
     )
 }
 
-private fun SearchDesktop.SearchItems.toMediaShelf(id: String, title: String, cropCovers: Boolean) =
-    items?.toMediaShelf(id, title, cropCovers)
+private fun SearchDesktop.SearchItems.toMediaShelf(id: String, title: String, cropCovers: Boolean, query: String) =
+    items?.toMediaShelf(id, title, cropCovers, query)
 
-private fun List<Wrapper>?.toMediaShelf(id: String, title: String, cropCovers: Boolean): Shelf? {
+private fun List<Wrapper>?.toMediaShelf(id: String, title: String, cropCovers: Boolean, query: String): Shelf? {
     if (this.isNullOrEmpty()) return null
     return Shelf.Lists.Items(
         id = id,
         title = title,
-        list = mapNotNull { it.toMediaItem(cropCovers) }
+        list = SpotifySmartSearch.media(mapNotNull { it.toMediaItem(cropCovers) }, query)
     )
 }
 
@@ -725,12 +725,13 @@ private fun List<SearchDesktop.TrackWrapperWrapper>?.toTrackShelf(
     id: String,
     title: String,
     cropCovers: Boolean,
+    query: String,
 ): Shelf? {
     if (this.isNullOrEmpty()) return null
     return Shelf.Lists.Tracks(
         id = id,
         title = title,
-        list = mapNotNull { it.item?.data?.toTrack(cropCovers) }
+        list = SpotifySmartSearch.media(mapNotNull { it.item?.data?.toTrack(cropCovers) }, query)
     )
 }
 
