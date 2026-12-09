@@ -29,6 +29,9 @@ import dev.brahmkshatriya.echo.common.models.Feed.Companion.toFeedData
 import dev.brahmkshatriya.echo.common.models.ImageHolder
 import dev.brahmkshatriya.echo.common.models.ImageHolder.Companion.toImageHolder
 import dev.brahmkshatriya.echo.common.models.Lyrics
+import dev.brahmkshatriya.echo.common.models.Message
+import dev.brahmkshatriya.echo.common.providers.MessageFlowProvider
+import kotlinx.coroutines.flow.MutableSharedFlow
 import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.NetworkRequest.Companion.toGetRequest
 import dev.brahmkshatriya.echo.common.models.Playlist
@@ -41,6 +44,8 @@ import dev.brahmkshatriya.echo.common.models.Tab
 import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.settings.Setting
+import dev.brahmkshatriya.echo.common.settings.SettingCategory
+import dev.brahmkshatriya.echo.common.settings.SettingOnClick
 import dev.brahmkshatriya.echo.common.settings.SettingTextInput
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
@@ -79,22 +84,75 @@ import javax.crypto.spec.SecretKeySpec
 open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     SearchFeedClient, HomeFeedClient, LibraryFeedClient, LyricsClient, ShareClient,
     TrackClient, LikeClient, RadioClient, SaveClient,
-    AlbumClient, PlaylistClient, ArtistClient, FollowClient, PlaylistEditClient {
+    AlbumClient, PlaylistClient, ArtistClient, FollowClient, PlaylistEditClient, MessageFlowProvider {
+
+    @Volatile private var hostMessages: MutableSharedFlow<Message>? = null
+    @Volatile private var cacheClearConfirmed = false
+    @Volatile private var diagnosticActionStatus: String? = null
+
+    // Platform hooks: the text-field fallback also works in non-Android hosts.
+    protected open suspend fun copyDiagnosticReport(report: String): Boolean = false
+    protected open suspend fun exportDiagnosticReport(report: String): String? = null
+
+    private fun freshDiagnosticReport(): String = api.diagnostics.report(
+        java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats(),
+        api.graphRequests.joinedReads() + api.trackRequests.joinedReads(),
+        api.authCooldownRemainingMs()
+    )
+
+    private suspend fun publishDiagnosticActionStatus(text: String) {
+        diagnosticActionStatus = text
+        hostMessages?.emit(Message(text))
+    }
+
+    private suspend fun runDiagnosticAction(export: Boolean) {
+        val report = freshDiagnosticReport()
+        if (report.isBlank()) {
+            publishDiagnosticActionStatus(DiagnosticLabels.text("Diagnostic Mode is disabled."))
+            return
+        }
+        // Refresh from the current in-memory state, never copy a truncated text-field value.
+        setting.putString("spotify_diagnostic_report", report)
+        val status = if (export) {
+            val path = exportDiagnosticReport(report)
+            if (path == null) DiagnosticLabels.text("Export unavailable. Use copy or the report text field.")
+            else DiagnosticLabels.text("Diagnostic report saved:") + " " + path
+        } else {
+            if (copyDiagnosticReport(report)) DiagnosticLabels.text("Diagnostic report copied.")
+            else DiagnosticLabels.text("Copy unavailable. Use the report text field.")
+        }
+        publishDiagnosticActionStatus(status)
+    }
+
+    override fun setMessageFlow(messageFlow: MutableSharedFlow<Message>) {
+        this.hostMessages = messageFlow
+    }
 
     override suspend fun getSettingItems(): List<Setting> {
-        val items = mutableListOf<Setting>(
-            SettingSwitch(
-                Localization.text("Show Canvas"),
-                "show_canvas",
-                Localization.text("Whether to show background video canvas in songs"),
-                showCanvas
-            ),
+        fun homeSwitch(title: String, key: String, summary: String, default: Boolean) = SettingSwitch(
+            HomeCustomizationLabels.text(title), key, HomeCustomizationLabels.text(summary), default
+        )
+        val general = listOf<Setting>(
             SettingSwitch(
                 Localization.text("Crop Covers"),
                 "crop_covers",
                 Localization.text("Whether to crop artist and users images to fill the whole circle"),
                 cropCovers
             ),
+            SettingOnClick(
+                HomeCustomizationLabels.text("Clear metadata cache"),
+                "spotify_clear_metadata_cache",
+                HomeCustomizationLabels.text(if (cacheClearConfirmed) "Metadata cache cleared successfully."
+                    else "Clear cached metadata and cache counters without signing out"),
+            ) {
+                api.metadataCache.invalidate(resetStats = true)
+                cacheClearConfirmed = true
+                hostMessages?.emit(Message(HomeCustomizationLabels.text("Metadata cache cleared successfully.")))
+            }
+        )
+        val home = listOf<Setting>(
+            homeSwitch("Show New Music Friday", "spotify_home_show_friday", "Show regional and global new releases in Music", true),
+            homeSwitch("Show Release Radar", "spotify_home_show_radar", "Show your personal new releases in Music", true),
             SettingSwitch(
                 Localization.text("Hide podcasts from Home"),
                 "spotify_home_hide_podcasts",
@@ -107,6 +165,9 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 Localization.text("Hide audiobooks and chapters only in Home"),
                 false
             ),
+            homeSwitch("Hide recommendations from Home", "spotify_home_hide_recommended", "Hide recognized recommendation sections in Home", false)
+        )
+        val developer = mutableListOf<Setting>(
             SettingSwitch(
                 Localization.text("Diagnostic Mode (DEV)"),
                 "spotify_diagnostics",
@@ -115,22 +176,42 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             )
         )
         if (setting.getBoolean("spotify_diagnostics") == true) {
-            val report = api.diagnostics.report(java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats())
+            val report = freshDiagnosticReport()
             setting.putString("spotify_diagnostic_report", report)
-            items.add(SettingTextInput(
+            developer.add(SettingTextInput(
                 Localization.text("Diagnostic Report"),
                 "spotify_diagnostic_report",
-                Localization.text("Open, select all and copy diagnostic logs."),
+                diagnosticActionStatus ?: Localization.text("Open, select all and copy diagnostic logs."),
                 report
             ))
+            developer.add(SettingOnClick(
+                DiagnosticLabels.text("Copy diagnostic report"),
+                "spotify_copy_diagnostic_report",
+                DiagnosticLabels.text("Copy the latest complete report to the clipboard"),
+            ) { runDiagnosticAction(export = false) })
+            developer.add(SettingOnClick(
+                DiagnosticLabels.text("Export diagnostic report (.txt)"),
+                "spotify_export_diagnostic_report",
+                DiagnosticLabels.text("Save the latest report in Downloads (Android 10+)"),
+            ) { runDiagnosticAction(export = true) })
         } else {
+            diagnosticActionStatus = null
             api.diagnostics.clear()
             setting.putString("spotify_diagnostic_report", "")
         }
-        return items
+        return listOf(
+            SettingCategory(HomeCustomizationLabels.text("General"), "spotify_group_general", general),
+            SettingCategory(HomeCustomizationLabels.text("Home customization"), "spotify_group_home", home),
+            SettingCategory(HomeCustomizationLabels.text("Developer"), "spotify_group_developer", developer)
+        )
     }
 
-    private val showCanvas get() = setting.getBoolean("show_canvas") ?: true
+    private fun homePresentation() = HomePresentation(
+        showFriday = setting.getBoolean("spotify_home_show_friday") != false,
+        showRadar = setting.getBoolean("spotify_home_show_radar") != false,
+        hideRecommended = setting.getBoolean("spotify_home_hide_recommended") == true,
+    )
+
     private val cropCovers get() = setting.getBoolean("crop_covers") ?: true
 
     lateinit var setting: Settings
@@ -202,22 +283,22 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             when (tab?.id) {
                 "ARTISTS" -> paged {
                     queries.searchArtist(query, it).json.data.searchV2.artists
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "TRACKS" -> paged {
                     queries.searchTrack(query, it).json.data.searchV2.tracksV2
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "ALBUMS" -> paged {
                     queries.searchAlbum(query, it).json.data.searchV2.albumsV2
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "PLAYLISTS" -> paged {
                     queries.searchPlaylist(query, it).json.data.searchV2.playlists
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "GENRES" -> paged {
@@ -227,11 +308,11 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
                 "EPISODES" -> paged {
                     queries.searchFullEpisodes(query, it).json.data.searchV2.episodes
-                        .toItemShelves(cropCovers)
+                        .toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 "USERS" -> paged {
-                    queries.searchUser(query, it).json.data.searchV2.users.toItemShelves(cropCovers)
+                    queries.searchUser(query, it).json.data.searchV2.users.toItemShelves(cropCovers, query, prioritize = it == 0)
                 }
 
                 else -> shelves
@@ -270,24 +351,18 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 }
             }
 
-            Streamable.MediaType.Background ->
-                Streamable.Media.Background(streamable.id.toGetRequest())
-
             else -> throw IllegalStateException("Unsupported Streamable : $streamable")
         }
     }
 
     open val showWidevineStreams = false
 
-    override suspend fun loadTrack(track: Track, isDownload: Boolean): Track = coroutineScope {
+    override suspend fun loadTrack(track: Track, isDownload: Boolean): Track {
         val hasPremium = hasPremium()
-        val canvas =
-            if (showCanvas) async { queries.canvas(track.id).json.toStreamable() } else null
-        queries.extendedMetadata(track.id).toTrack(
-            hasPremium, false, showWidevineStreams, canvas?.await()
-        ).copy(
-            isExplicit = track.isExplicit
-        )
+        val loaded = queries.extendedMetadata(track.id).toTrack(
+            hasPremium, false, showWidevineStreams
+        ).copy(isExplicit = track.isExplicit)
+        return AdvancedMetadata.mergeTrack(loaded, track)
     }
 
     private suspend fun createRadio(id: String): Radio {
@@ -534,9 +609,11 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     override suspend fun loadHomeFeed(): Feed<Shelf> {
         val home = queries.home(null).json.data?.home ?: return Feed(emptyList()) { PagedData.Single { emptyList<Shelf>() }.toFeedData() }
+        val presentation = homePresentation()
         val homeFilter = HomeContentFilter(
             hidePodcasts = setting.getBoolean("spotify_home_hide_podcasts") == true,
-            hideAudiobooks = setting.getBoolean("spotify_home_hide_audiobooks") == true
+            hideAudiobooks = setting.getBoolean("spotify_home_hide_audiobooks") == true,
+            presentation = presentation,
         )
         val tabs = if (api.cookie == null) emptyList() else
             listOf(Tab("", Localization.text("All"))) + home.homeChips
@@ -548,24 +625,29 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 else queries.home(tab.id).json.data?.home ?: return@Single emptyList()
                 val shelves = res.toShelves(queries, cropCovers, homeFilter)
                 val chip = home.homeChips?.firstOrNull { it.id == tab?.id }
-                if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel)) {
+                if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel) &&
+                    (presentation.showFriday || presentation.showRadar)) {
                     val colors = FridayReleaseCards.colors()
-                    val radar = if (api.cookie != null) FridayReleaseCards.resolveRadar(
-                        cache = api.metadataCache,
-                        music = res.sectionContainer?.sections,
-                        home = home.sectionContainer?.sections,
-                        browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
-                    ) else null
-                    val friday = newMusicFridayCategory(colors.friday, res.sectionContainer?.sections, home.sectionContainer?.sections)
-                    val cards = if (radar == null) listOf<Shelf>(friday) else listOf<Shelf>(
+                    val cards = presentation.weeklyCards<Shelf.Category>(
+                        friday = { newMusicFridayCategory(colors.friday, res.sectionContainer?.sections, home.sectionContainer?.sections) },
+                        radar = {
+                            val radar = if (api.cookie != null) FridayReleaseCards.resolveRadar(
+                                cache = api.metadataCache,
+                                music = res.sectionContainer?.sections,
+                                home = home.sectionContainer?.sections,
+                                browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
+                            ) else null
+                            radar?.let { releaseRadarCategory(it, colors.radar) }
+                        },
+                    )
+                    if (cards.size == 2) listOf<Shelf>(
                         Shelf.Lists.Categories(
                             id = "thenewgessiko:spotify:weekly_releases",
                             title = "",
-                            list = listOf(friday, releaseRadarCategory(radar, colors.radar)),
+                            list = cards,
                             type = Shelf.Lists.Type.Grid,
                         )
-                    )
-                    cards + shelves
+                    ) + shelves else cards + shelves
                 } else shelves
             }.toFeedData()
         }

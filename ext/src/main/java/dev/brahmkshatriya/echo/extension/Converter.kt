@@ -23,7 +23,6 @@ import dev.brahmkshatriya.echo.extension.spotify.Queries
 import dev.brahmkshatriya.echo.extension.spotify.models.Albums
 import dev.brahmkshatriya.echo.extension.spotify.models.Artists
 import dev.brahmkshatriya.echo.extension.spotify.models.Artwork
-import dev.brahmkshatriya.echo.extension.spotify.models.Canvas
 import dev.brahmkshatriya.echo.extension.spotify.models.HomeFeed
 import dev.brahmkshatriya.echo.extension.spotify.models.IAlbum
 import dev.brahmkshatriya.echo.extension.spotify.models.IArtist
@@ -77,7 +76,7 @@ fun Sections.toShelves(
     return items?.mapNotNull { item ->
         item.data ?: return@mapNotNull null
         val typename = item.data.typename
-        if (homeFilter?.hideSection(typename, item.sectionItems) == true) return@mapNotNull null
+        if (homeFilter?.hideSection(typename, item.sectionItems, item.data.title?.transformedLabel) == true) return@mapNotNull null
         val visibleItems = homeFilter?.visibleItems(item.sectionItems?.items) ?: item.sectionItems?.items
         if (typename == "BrowseRelatedSectionData")
             return@mapNotNull item.toCategory(queries, cropCovers)
@@ -154,15 +153,18 @@ fun ITrack.toTrack(
     url: String? = null,
     added: Date? = null,
 ): Track? {
-    val album = albumOfTrack?.toAlbum(cropCovers, name) ?: a
+    val album = AdvancedMetadata.mergeAlbum(albumOfTrack?.toAlbum(cropCovers, name), a)
     return Track(
         id = uri ?: url ?: return null,
         title = name ?: return null,
         cover = album?.cover,
-        artists = artists.toArtists(null, cropCovers),
+        artists = AdvancedMetadata.mergeArtists(artists.toArtists(null, cropCovers),
+            firstArtist.toArtists(null, cropCovers) + otherArtists.toArtists(null, cropCovers)),
         album = album,
         isExplicit = contentRating?.isExplicit() ?: false,
-        duration = duration?.totalMilliseconds ?: trackDuration?.totalMilliseconds,
+        duration = AdvancedMetadata.positive(duration?.totalMilliseconds)
+            ?: AdvancedMetadata.positive(trackDuration?.totalMilliseconds),
+        albumOrderNumber = AdvancedMetadata.positive(trackNumber),
         plays = playcount?.toLong(),
         releaseDate = album?.releaseDate,
         playlistAddedDate = added
@@ -241,11 +243,8 @@ fun TracksV2.toDuration(): Long? {
     return (average * count).toLong()
 }
 
-fun dev.brahmkshatriya.echo.extension.spotify.models.Date.toDate(): Date? {
-    if (isoString != null) return isoString.toDate(precision)
-    if (year != null) return Date(year)
-    return null
-}
+fun dev.brahmkshatriya.echo.extension.spotify.models.Date.toDate(): Date? =
+    AdvancedMetadata.releaseDate(isoString, precision, year)
 
 private val dateFormatNoMillis = ThreadLocal.withInitial {
     SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ENGLISH).apply {
@@ -635,14 +634,14 @@ fun SearchDesktop.SearchV2.toShelvesAndTabs(
 
     val shelves = listOfNotNull(
         topResultsV2?.itemsV2?.firstOrNull()?.item?.toMediaItem(cropCovers)?.toShelf(),
-        tracksV2?.items?.toTrackShelf("${query}_songs", Localization.text("Songs"), cropCovers),
-        topResultsV2?.featured?.toMediaShelf("${query}_featured", Localization.text("Featured"), cropCovers),
-        artists?.toMediaShelf("${query}_artists", Localization.text("Artists"), cropCovers),
-        albumsV2?.toMediaShelf("${query}_albums", Localization.text("Albums"), cropCovers),
-        playlists?.toMediaShelf("${query}_playlists", Localization.text("Playlists"), cropCovers),
-        podcasts?.toMediaShelf("${query}_podcasts", Localization.text("Podcasts"), cropCovers),
-        episodes?.toMediaShelf("${query}_episodes", Localization.text("Episodes"), cropCovers),
-        users?.toMediaShelf("${query}_users", Localization.text("Users"), cropCovers),
+        tracksV2?.items?.toTrackShelf("${query}_songs", Localization.text("Songs"), cropCovers, query),
+        topResultsV2?.featured?.toMediaShelf("${query}_featured", Localization.text("Featured"), cropCovers, query),
+        artists?.toMediaShelf("${query}_artists", Localization.text("Artists"), cropCovers, query),
+        albumsV2?.toMediaShelf("${query}_albums", Localization.text("Albums"), cropCovers, query),
+        playlists?.toMediaShelf("${query}_playlists", Localization.text("Playlists"), cropCovers, query),
+        podcasts?.toMediaShelf("${query}_podcasts", Localization.text("Podcasts"), cropCovers, query),
+        episodes?.toMediaShelf("${query}_episodes", Localization.text("Episodes"), cropCovers, query),
+        users?.toMediaShelf("${query}_users", Localization.text("Users"), cropCovers, query),
         genres?.toCategoryShelf("${query}_genres", Localization.text("Genres"), queries, cropCovers)
     )
     return PagedData.Single { shelves } to tabs.filter { it.id !in filteredCategory }
@@ -661,24 +660,24 @@ private fun SearchDesktop.SearchItems.toCategoryShelf(
     )
 }
 
-fun SearchDesktop.SearchItems?.toItemShelves(cropCovers: Boolean): Pair<List<Shelf>, Long?> {
-    if (this == null || items == null) return emptyList<Shelf>() to null
-    val items = items
-    val next = pagingInfo?.nextOffset
-    return items.mapNotNull { item ->
-        item.data?.toMediaItem(cropCovers)?.toShelf()
-    } to next
-}
-
-fun SearchDesktop.TracksV2?.toItemShelves(
-    cropCovers: Boolean,
+fun SearchDesktop.SearchItems?.toItemShelves(
+    cropCovers: Boolean, query: String? = null, prioritize: Boolean = true,
 ): Pair<List<Shelf>, Long?> {
     if (this == null || items == null) return emptyList<Shelf>() to null
     val items = items
     val next = pagingInfo?.nextOffset
-    return items.mapNotNull { item ->
-        item.item?.data?.toTrack(cropCovers)?.toShelf()
-    } to next
+    val media = items.mapNotNull { item -> item.data?.toMediaItem(cropCovers) }
+    return SpotifySmartSearch.media(media, query, prioritize).map { it.toShelf() } to next
+}
+
+fun SearchDesktop.TracksV2?.toItemShelves(
+    cropCovers: Boolean, query: String? = null, prioritize: Boolean = true,
+): Pair<List<Shelf>, Long?> {
+    if (this == null || items == null) return emptyList<Shelf>() to null
+    val items = items
+    val next = pagingInfo?.nextOffset
+    val media = items.mapNotNull { item -> item.item?.data?.toTrack(cropCovers) }
+    return SpotifySmartSearch.media(media, query, prioritize).map { it.toShelf() } to next
 }
 
 fun SearchDesktop.SearchItems?.toCategoryShelves(
@@ -710,15 +709,15 @@ private fun Wrapper.toGenreCategory(
     )
 }
 
-private fun SearchDesktop.SearchItems.toMediaShelf(id: String, title: String, cropCovers: Boolean) =
-    items?.toMediaShelf(id, title, cropCovers)
+private fun SearchDesktop.SearchItems.toMediaShelf(id: String, title: String, cropCovers: Boolean, query: String) =
+    items?.toMediaShelf(id, title, cropCovers, query)
 
-private fun List<Wrapper>?.toMediaShelf(id: String, title: String, cropCovers: Boolean): Shelf? {
+private fun List<Wrapper>?.toMediaShelf(id: String, title: String, cropCovers: Boolean, query: String): Shelf? {
     if (this.isNullOrEmpty()) return null
     return Shelf.Lists.Items(
         id = id,
         title = title,
-        list = mapNotNull { it.toMediaItem(cropCovers) }
+        list = SpotifySmartSearch.media(mapNotNull { it.toMediaItem(cropCovers) }, query)
     )
 }
 
@@ -726,23 +725,13 @@ private fun List<SearchDesktop.TrackWrapperWrapper>?.toTrackShelf(
     id: String,
     title: String,
     cropCovers: Boolean,
+    query: String,
 ): Shelf? {
     if (this.isNullOrEmpty()) return null
     return Shelf.Lists.Tracks(
         id = id,
         title = title,
-        list = mapNotNull { it.item?.data?.toTrack(cropCovers) }
-    )
-}
-
-fun Canvas.toStreamable(): Streamable? {
-    val canvas = data?.trackUnion?.canvas ?: return null
-    if (!canvas.type.orEmpty().startsWith("VIDEO")) return null
-    val url = canvas.url ?: return null
-    return Streamable.background(
-        id = url,
-        title = canvas.type ?: return null,
-        quality = 0
+        list = SpotifySmartSearch.media(mapNotNull { it.item?.data?.toTrack(cropCovers) }, query)
     )
 }
 
@@ -774,7 +763,6 @@ fun BatchedExtensionResponse.toTrack(
     hasPremium: Boolean,
     supportsPlayPlay: Boolean,
     showWidevineStreams: Boolean,
-    canvas: Streamable?,
 ): Track {
 
     val trackBytes = extensionBytes(ExtendedMetadataProto.ExtensionKind.TRACK_V4) ?: ByteArray(0)
@@ -815,7 +803,7 @@ fun BatchedExtensionResponse.toTrack(
     }
 
     val alb = trackProto?.takeIf { it.hasAlbum() }?.album?.let { album ->
-        if (!album.hasGid()) return@let null
+        if (!album.hasGid() || album.gid.size() != 16) return@let null
         val albumGid = album.gid.toByteArray()
         val albumId = Base62.encode(albumGid.toHex())
         Album(
@@ -825,37 +813,51 @@ fun BatchedExtensionResponse.toTrack(
                 ?.lastOrNull()?.takeIf { it.hasFileId() }?.fileId?.toByteArray()?.let {
                     "https://i.scdn.co/image/${it.toHex()}".toImageHolder()
                 },
-            artists = album.artistList.mapNotNull {
-                if (!it.hasGid()) return@mapNotNull null
+            artists = AdvancedMetadata.mergeArtists(album.artistList.mapNotNull {
+                if (!it.hasGid() || it.gid.size() != 16) return@mapNotNull null
                 val artistGid = it.gid.toByteArray()
                 val artistId = Base62.encode(artistGid.toHex())
-                Artist("spotify:artist:$artistId", it.name.ifEmpty { return@mapNotNull null })
+                Artist("spotify:artist:$artistId", it.name.ifBlank { return@mapNotNull null })
+            }, emptyList()),
+            releaseDate = album.takeIf { it.hasDate() }?.date?.let { date ->
+                AdvancedMetadata.releaseDate(
+                    date.year.takeIf { date.hasYear() },
+                    date.month.takeIf { date.hasMonth() },
+                    date.day.takeIf { date.hasDay() },
+                )
             },
             label = if (album.hasLabel()) album.label else null,
         )
     }
 
-    val artists = (trackProto?.artistWithRoleList ?: emptyList()).mapNotNull {
-        if (!it.hasArtistGid()) return@mapNotNull null
+    val roleArtists = (trackProto?.artistWithRoleList ?: emptyList()).mapNotNull {
+        if (!it.hasArtistGid() || it.artistGid.size() != 16) return@mapNotNull null
         val artistGid = it.artistGid.toByteArray()
         val artistId = Base62.encode(artistGid.toHex())
-        val name = it.artistName.ifEmpty { return@mapNotNull null }
-        val roleName = it.role.name.removePrefix("ARTIST_ROLE_").replace('_', ' ').lowercase()
-            .replaceFirstChar { c -> c.uppercase() }
+        val name = it.artistName.ifBlank { return@mapNotNull null }
+        val roleName = it.role.name.takeIf { it != "ARTIST_ROLE_UNKNOWN" && it.startsWith("ARTIST_ROLE_") }
+            ?.removePrefix("ARTIST_ROLE_")?.replace('_', ' ')?.lowercase(Locale.ROOT)
+            ?.replaceFirstChar { c -> c.uppercase() }
         Artist("spotify:artist:$artistId", name, subtitle = roleName)
     }
+    val plainArtists = trackProto?.artistList.orEmpty().mapNotNull {
+        if (!it.hasGid() || it.gid.size() != 16) return@mapNotNull null
+        val artistId = Base62.encode(it.gid.toByteArray().toHex())
+        Artist("spotify:artist:$artistId", it.name.ifBlank { return@mapNotNull null })
+    }
+    val artists = AdvancedMetadata.mergeArtists(plainArtists, roleArtists)
 
     return Track(
         id = id,
         title = title,
         cover = alb?.cover,
-        streamables = if (canvas != null) streamables + canvas else streamables,
-        duration = (trackProto?.duration ?: 0).toLong(),
+        streamables = streamables,
+        duration = AdvancedMetadata.positive(trackProto?.duration?.toLong()),
         artists = artists,
         album = alb,
-        albumOrderNumber = (trackProto?.number ?: 0).toLong(),
-        albumDiscNumber = (trackProto?.discNumber ?: 0).toLong(),
-        isrc = trackProto?.externalIdList?.firstOrNull()?.id,
+        albumOrderNumber = AdvancedMetadata.positive(trackProto?.number?.toLong()),
+        albumDiscNumber = AdvancedMetadata.positive(trackProto?.discNumber?.toLong()),
+        isrc = AdvancedMetadata.selectIsrc(trackProto?.externalIdList.orEmpty().map { it.type to it.id }),
         releaseDate = alb?.releaseDate,
         description = trackProto?.takeIf { it.hasAlbum() && it.album.hasLabel() }?.album?.label,
         isExplicit = trackProto?.explicit ?: false,
