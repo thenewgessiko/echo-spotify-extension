@@ -76,7 +76,7 @@ fun Sections.toShelves(
     return items?.mapNotNull { item ->
         item.data ?: return@mapNotNull null
         val typename = item.data.typename
-        if (homeFilter?.hideSection(typename, item.sectionItems) == true) return@mapNotNull null
+        if (homeFilter?.hideSection(typename, item.sectionItems, item.data.title?.transformedLabel) == true) return@mapNotNull null
         val visibleItems = homeFilter?.visibleItems(item.sectionItems?.items) ?: item.sectionItems?.items
         if (typename == "BrowseRelatedSectionData")
             return@mapNotNull item.toCategory(queries, cropCovers)

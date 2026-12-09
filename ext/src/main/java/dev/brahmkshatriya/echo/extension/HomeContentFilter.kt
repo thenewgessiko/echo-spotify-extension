@@ -8,6 +8,7 @@ import java.util.Locale
 class HomeContentFilter(
     private val hidePodcasts: Boolean = false,
     private val hideAudiobooks: Boolean = false,
+    private val presentation: HomePresentation = HomePresentation(),
 ) {
     val active: Boolean get() = hidePodcasts || hideAudiobooks
 
@@ -21,7 +22,8 @@ class HomeContentFilter(
         if (!active) items else items?.filter { allows(it.content.data) }
 
     /** Keep a section if later pages could contain music. Never change server offsets or counts. */
-    fun hideSection(typename: String?, section: Sections.Items?): Boolean {
+    fun hideSection(typename: String?, section: Sections.Items?, title: String? = null): Boolean {
+        if (presentation.hideSection(typename, title)) return true
         if (!active || typename !in filterableSections) return false
         val items = section?.items.orEmpty()
         if (items.isEmpty() || items.any { allows(it.content.data) }) return false

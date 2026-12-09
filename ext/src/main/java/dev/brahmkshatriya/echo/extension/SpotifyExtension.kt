@@ -41,6 +41,7 @@ import dev.brahmkshatriya.echo.common.models.Tab
 import dev.brahmkshatriya.echo.common.models.Track
 import dev.brahmkshatriya.echo.common.models.User
 import dev.brahmkshatriya.echo.common.settings.Setting
+import dev.brahmkshatriya.echo.common.settings.SettingCategory
 import dev.brahmkshatriya.echo.common.settings.SettingTextInput
 import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
@@ -82,13 +83,21 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     AlbumClient, PlaylistClient, ArtistClient, FollowClient, PlaylistEditClient {
 
     override suspend fun getSettingItems(): List<Setting> {
-        val items = mutableListOf<Setting>(
+        fun homeSwitch(title: String, key: String, summary: String, default: Boolean) = SettingSwitch(
+            HomeCustomizationLabels.text(title), key, HomeCustomizationLabels.text(summary), default
+        )
+        val general = listOf<Setting>(
             SettingSwitch(
                 Localization.text("Crop Covers"),
                 "crop_covers",
                 Localization.text("Whether to crop artist and users images to fill the whole circle"),
                 cropCovers
-            ),
+            )
+        )
+        val home = listOf<Setting>(
+            homeSwitch("Show New Music Friday", "spotify_home_show_friday", "Show regional and global new releases in Music", true),
+            homeSwitch("Show Release Radar", "spotify_home_show_radar", "Show your personal new releases in Music", true),
+            homeSwitch("Show recently played", "spotify_home_show_recent", "Keep recognized recently played sections in Home", true),
             SettingSwitch(
                 Localization.text("Hide podcasts from Home"),
                 "spotify_home_hide_podcasts",
@@ -101,6 +110,9 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 Localization.text("Hide audiobooks and chapters only in Home"),
                 false
             ),
+            homeSwitch("Hide recommendations from Home", "spotify_home_hide_recommended", "Hide recognized recommendation sections in Home", false)
+        )
+        val developer = mutableListOf<Setting>(
             SettingSwitch(
                 Localization.text("Diagnostic Mode (DEV)"),
                 "spotify_diagnostics",
@@ -114,7 +126,7 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 api.graphRequests.joinedReads() + api.trackRequests.joinedReads()
             )
             setting.putString("spotify_diagnostic_report", report)
-            items.add(SettingTextInput(
+            developer.add(SettingTextInput(
                 Localization.text("Diagnostic Report"),
                 "spotify_diagnostic_report",
                 Localization.text("Open, select all and copy diagnostic logs."),
@@ -124,8 +136,19 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             api.diagnostics.clear()
             setting.putString("spotify_diagnostic_report", "")
         }
-        return items
+        return listOf(
+            SettingCategory(HomeCustomizationLabels.text("General"), "spotify_group_general", general),
+            SettingCategory(HomeCustomizationLabels.text("Home customization"), "spotify_group_home", home),
+            SettingCategory(HomeCustomizationLabels.text("Developer"), "spotify_group_developer", developer)
+        )
     }
+
+    private fun homePresentation() = HomePresentation(
+        showFriday = setting.getBoolean("spotify_home_show_friday") != false,
+        showRadar = setting.getBoolean("spotify_home_show_radar") != false,
+        showRecent = setting.getBoolean("spotify_home_show_recent") != false,
+        hideRecommended = setting.getBoolean("spotify_home_hide_recommended") == true,
+    )
 
     private val cropCovers get() = setting.getBoolean("crop_covers") ?: true
 
@@ -525,9 +548,11 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     override suspend fun loadHomeFeed(): Feed<Shelf> {
         val home = queries.home(null).json.data?.home ?: return Feed(emptyList()) { PagedData.Single { emptyList<Shelf>() }.toFeedData() }
+        val presentation = homePresentation()
         val homeFilter = HomeContentFilter(
             hidePodcasts = setting.getBoolean("spotify_home_hide_podcasts") == true,
-            hideAudiobooks = setting.getBoolean("spotify_home_hide_audiobooks") == true
+            hideAudiobooks = setting.getBoolean("spotify_home_hide_audiobooks") == true,
+            presentation = presentation,
         )
         val tabs = if (api.cookie == null) emptyList() else
             listOf(Tab("", Localization.text("All"))) + home.homeChips
@@ -539,24 +564,29 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 else queries.home(tab.id).json.data?.home ?: return@Single emptyList()
                 val shelves = res.toShelves(queries, cropCovers, homeFilter)
                 val chip = home.homeChips?.firstOrNull { it.id == tab?.id }
-                if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel)) {
+                if (NewMusicFriday.isMusicFacet(tab?.id, chip?.label?.transformedLabel) &&
+                    (presentation.showFriday || presentation.showRadar)) {
                     val colors = FridayReleaseCards.colors()
-                    val radar = if (api.cookie != null) FridayReleaseCards.resolveRadar(
-                        cache = api.metadataCache,
-                        music = res.sectionContainer?.sections,
-                        home = home.sectionContainer?.sections,
-                        browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
-                    ) else null
-                    val friday = newMusicFridayCategory(colors.friday, res.sectionContainer?.sections, home.sectionContainer?.sections)
-                    val cards = if (radar == null) listOf<Shelf>(friday) else listOf<Shelf>(
+                    val cards = presentation.weeklyCards<Shelf.Category>(
+                        friday = { newMusicFridayCategory(colors.friday, res.sectionContainer?.sections, home.sectionContainer?.sections) },
+                        radar = {
+                            val radar = if (api.cookie != null) FridayReleaseCards.resolveRadar(
+                                cache = api.metadataCache,
+                                music = res.sectionContainer?.sections,
+                                home = home.sectionContainer?.sections,
+                                browse = { queries.browsePage("spotify:page:new-releases-page", 0).json.data.browse.sections },
+                            ) else null
+                            radar?.let { releaseRadarCategory(it, colors.radar) }
+                        },
+                    )
+                    if (cards.size == 2) listOf<Shelf>(
                         Shelf.Lists.Categories(
                             id = "thenewgessiko:spotify:weekly_releases",
                             title = "",
-                            list = listOf(friday, releaseRadarCategory(radar, colors.radar)),
+                            list = cards,
                             type = Shelf.Lists.Type.Grid,
                         )
-                    )
-                    cards + shelves
+                    ) + shelves else cards + shelves
                 } else shelves
             }.toFeedData()
         }
