@@ -33,7 +33,7 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
 
     private fun safeOperation(operation: String): String = when {
         SpotifyReadRetry.graphRead(operation) -> operation
-        operation in setOf("followUsers", "unfollowUsers", "addToLibrary", "removeFromLibrary", "moveItemsInPlaylist", "removeFromPlaylist", "addToPlaylist", "Client read", "Client write", "Extended metadata", "Playlist follow", "HTTP metadata", "GraphQL decode", "Client decode", "Canvas result") -> operation
+        operation in setOf("followUsers", "unfollowUsers", "addToLibrary", "removeFromLibrary", "moveItemsInPlaylist", "removeFromPlaylist", "addToPlaylist", "Client read", "Client write", "Extended metadata", "Playlist follow", "HTTP metadata", "GraphQL decode", "Client decode", "Canvas result", "Canvas shape") -> operation
         else -> "Other operation"
     }
 
@@ -75,6 +75,12 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
             append("; backgroundsReturned=${returned?.coerceAtLeast(0)?.toString() ?: "unknown"}")
         }
         record(ticket, "Canvas result", "CANVAS", detail)
+    }
+
+    /** Fixed shape labels only; not a new HTTP event. */
+    fun canvasShape(ticket: Long?, shape: CanvasResponseShape.Result) {
+        if (ticket == null) return
+        record(ticket, "Canvas shape", "CANVAS", shape.describe())
     }
 
     suspend fun <T> observe(operation: String, block: suspend (Long?) -> T): T {

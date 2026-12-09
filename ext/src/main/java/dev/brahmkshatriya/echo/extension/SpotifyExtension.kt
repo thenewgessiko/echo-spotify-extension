@@ -46,6 +46,7 @@ import dev.brahmkshatriya.echo.common.settings.SettingSwitch
 import dev.brahmkshatriya.echo.common.settings.Settings
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat
 import dev.brahmkshatriya.echo.extension.spotify.CanvasDiagnosticOutcome
+import dev.brahmkshatriya.echo.extension.spotify.CanvasResponseShape
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat.FLAC_FLAC
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat.FLAC_FLAC_24BIT
 import dev.brahmkshatriya.echo.extension.spotify.AudioFormat.OGG_VORBIS_160
@@ -288,7 +289,11 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
         val canvas = if (canvasEnabled) async {
             try {
                 // The original request and converter are deliberately unchanged.
-                val response = queries.canvas(track.id).json
+                val received = queries.canvas(track.id)
+                if (ticket != null) {
+                    api.diagnostics.canvasShape(ticket, CanvasResponseShape.inspect(received.raw))
+                }
+                val response = received.json
                 val stream = response.toStreamable()
                 stream to CanvasDiagnosticOutcome.inspect(response)
             } catch (cancelled: CancellationException) {

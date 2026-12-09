@@ -2,6 +2,7 @@ package dev.brahmkshatriya.echo.extension
 
 import dev.brahmkshatriya.echo.extension.spotify.SpotifyDiagnostics
 import dev.brahmkshatriya.echo.extension.spotify.CanvasDiagnosticOutcome
+import dev.brahmkshatriya.echo.extension.spotify.CanvasResponseShape
 import dev.brahmkshatriya.echo.extension.spotify.models.Canvas
 import dev.brahmkshatriya.echo.extension.spotify.SpotifyHttpFailure
 import kotlinx.coroutines.CancellationException
@@ -11,6 +12,46 @@ import org.junit.Test
 import java.util.Locale
 
 class SpotifyDiagnosticsTest {
+    @Test fun canvasShapeDistinguishesNullMissingAndObject() {
+        val inspect = CanvasResponseShape::inspect
+        assertEquals(CanvasResponseShape.State.NULL, inspect("""{"data":{"trackUnion":{"canvas":null}}}""").canvas)
+        assertEquals(CanvasResponseShape.State.MISSING, inspect("""{"data":{"trackUnion":{}}}""").canvas)
+        assertEquals(CanvasResponseShape.State.OBJECT, inspect("""{"data":{"trackUnion":{"canvas":{"type":"VIDEO"}}}}""").canvas)
+        assertEquals(CanvasResponseShape.State.MISSING, inspect("""{"data":{}}""").trackUnion)
+        assertEquals(CanvasResponseShape.State.NOT_INSPECTED, inspect("""{"data":null}""").canvas)
+    }
+
+    @Test fun canvasShapeReportsAlternateFieldsWithoutExposingNamesOrValues() {
+        val shape = CanvasResponseShape.inspect("""{"data":{"trackUnion":{"canvas":null,"privateCanvasField":{"url":"https://example.invalid/secret"}},"nested":{"canvasV2":{}}}}""")
+        assertEquals(2, shape.alternateCanvasFields)
+        val d = SpotifyDiagnostics { true }
+        d.canvasShape(d.begin(), shape)
+        val report = d.report(Locale.ENGLISH, true)
+        assertTrue(report.contains("[CANVAS] Canvas shape"))
+        assertTrue(report.contains("canvas=null; alternateCanvasFields=2"))
+        assertFalse(report.contains("privateCanvasField"))
+        assertFalse(report.contains("example.invalid"))
+        assertFalse(report.contains("secret"))
+        assertTrue(report.contains("Successful requests: 0"))
+        assertTrue(report.contains("Errors: 0"))
+    }
+
+    @Test fun canvasShapeHonorsBoundsAndOptIn() {
+        assertEquals(CanvasResponseShape.State.INVALID, CanvasResponseShape.inspect("not json").root)
+        assertEquals(CanvasResponseShape.State.TOO_LARGE, CanvasResponseShape.inspect("x".repeat(131_073)).root)
+        val shape = CanvasResponseShape.inspect("[" + List(600) { "0" }.joinToString(",") + "]")
+        assertTrue(shape.scanLimited)
+        var enabled = false
+        val d = SpotifyDiagnostics { enabled }
+        d.canvasShape(d.begin(), shape)
+        enabled = true
+        assertFalse(d.report(Locale.ENGLISH, true).contains("Canvas shape"))
+        val ticket = d.begin()
+        d.clear()
+        d.canvasShape(ticket, shape)
+        assertFalse(d.report(Locale.ENGLISH, true).contains("Canvas shape"))
+    }
+
     private fun canvasResponse(type: String?, url: String?) = Canvas(
         data = Canvas.Data(trackUnion = Canvas.TrackUnion(canvas = Canvas.CanvasClass(type = type, url = url)))
     )
