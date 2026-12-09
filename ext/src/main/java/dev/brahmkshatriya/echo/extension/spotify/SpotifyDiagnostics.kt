@@ -28,6 +28,12 @@ internal class SpotifyDiagnostics(
     private var firstAuthFailure: String? = null
     private var lastAuthFailure: String? = null
     private var lastAuthRecoverySeconds: Long? = null
+    private var runtimeResetsTriggered = 0L
+    private var runtimeResetsCompleted = 0L
+    private var runtimeResetErrors = 0L
+    private var authFailuresAfterReset = 0L
+    private var authRecoveriesAfterReset = 0L
+    private var lastRuntimeReset: String? = null
 
     @Synchronized fun clear() {
         events.clear()
@@ -41,6 +47,12 @@ internal class SpotifyDiagnostics(
         firstAuthFailure = null
         lastAuthFailure = null
         lastAuthRecoverySeconds = null
+        runtimeResetsTriggered = 0
+        runtimeResetsCompleted = 0
+        runtimeResetErrors = 0
+        authFailuresAfterReset = 0
+        authRecoveriesAfterReset = 0
+        lastRuntimeReset = null
         generation++
     }
 
@@ -76,6 +88,32 @@ internal class SpotifyDiagnostics(
         if (ticket == null || ticket != generation) return
         authRecoveries++
         lastAuthRecoverySeconds = elapsedSeconds()
+    }
+
+    @Synchronized fun runtimeResetStarted(ticket: Long?) {
+        if (!active()) { clear(); return }
+        if (ticket == null || ticket != generation) return
+        runtimeResetsTriggered++
+        lastRuntimeReset = "started at +${elapsedSeconds()}s"
+    }
+
+    @Synchronized fun runtimeResetFinished(ticket: Long?, completed: Boolean) {
+        if (!active()) { clear(); return }
+        if (ticket == null || ticket != generation) return
+        if (completed) runtimeResetsCompleted++ else runtimeResetErrors++
+        lastRuntimeReset = "${if (completed) "completed" else "failed"} at +${elapsedSeconds()}s"
+    }
+
+    @Synchronized fun authFailureAfterRuntimeReset(ticket: Long?) {
+        if (!active()) { clear(); return }
+        if (ticket == null || ticket != generation) return
+        authFailuresAfterReset++
+    }
+
+    @Synchronized fun authRecoveredAfterRuntimeReset(ticket: Long?) {
+        if (!active()) { clear(); return }
+        if (ticket == null || ticket != generation) return
+        authRecoveriesAfterReset++
     }
 
     private fun safeOperation(operation: String): String = when {
@@ -148,6 +186,13 @@ internal class SpotifyDiagnostics(
             appendLine("Authentication guard I/O failures: $authFailures")
             appendLine("Authentication cooldown blocks: $authBlocks")
             appendLine("Authentication recoveries: $authRecoveries")
+            appendLine("Smart Runtime Reset: enabled")
+            appendLine("Runtime resets triggered: $runtimeResetsTriggered")
+            appendLine("Runtime resets completed: $runtimeResetsCompleted")
+            appendLine("Runtime reset errors: $runtimeResetErrors")
+            appendLine("Authentication recoveries after reset: $authRecoveriesAfterReset")
+            appendLine("Authentication failures after reset: $authFailuresAfterReset")
+            appendLine("Last runtime reset: ${lastRuntimeReset ?: "none"}")
             if (cooldownRemainingMs != null) appendLine("Authentication cooldown remaining: ${cooldownRemainingMs.coerceAtLeast(0)} ms")
             appendLine("First authentication failure: ${firstAuthFailure ?: "none"}")
             appendLine("Last authentication failure: ${lastAuthFailure ?: "none"}")

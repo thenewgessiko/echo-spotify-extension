@@ -16,11 +16,15 @@ internal class SpotifyAuthBackoff(private val now: () -> Long = { System.nanoTim
     private var generation = 0L
     private var failures = 0
     private var blockedUntil: Long? = null
+    private var runtimeResetAttempted = false
+    private var runtimeResetCompleted = false
 
     @Synchronized fun reset() {
         generation++
         failures = 0
         blockedUntil = null
+        runtimeResetAttempted = false
+        runtimeResetCompleted = false
     }
 
     @Synchronized private fun begin(): Long {
@@ -31,20 +35,58 @@ internal class SpotifyAuthBackoff(private val now: () -> Long = { System.nanoTim
 
     @Synchronized fun remainingMs(): Long = (blockedUntil?.let { it - now() } ?: 0L).coerceAtLeast(0)
 
-    @Synchronized private fun finish(ticket: Long, failed: Boolean): Boolean {
+    @Synchronized private fun checkGeneration(ticket: Long) {
         if (ticket != generation) throw CancellationException("Authentication session changed")
-        val recovered = !failed && failures > 0
-        if (failed) {
-            failures = (failures + 1).coerceAtMost(3)
-            blockedUntil = now() + when (failures) { 1 -> 15_000L; 2 -> 30_000L; else -> 60_000L }
-        } else {
-            failures = 0
-            blockedUntil = null
-        }
-        return recovered
     }
 
-    suspend fun <T> acquire(diagnostics: SpotifyDiagnostics? = null, block: suspend () -> T): T {
+    // Called with the web-token mutex held. The callback is strictly local, non-suspending
+    // and does not reset this guard, change the account, or make a network request.
+    @Synchronized private fun fail(
+        ticket: Long,
+        diagnosticTicket: Long?,
+        diagnostics: SpotifyDiagnostics?,
+        failure: IOException,
+        onRuntimeReset: (() -> Unit)?,
+    ) {
+        checkGeneration(ticket)
+        failures = (failures + 1).coerceAtMost(3)
+        blockedUntil = now() + when (failures) { 1 -> 15_000L; 2 -> 30_000L; else -> 60_000L }
+        diagnostics?.authFailure(diagnosticTicket, failure)
+        if (runtimeResetCompleted) diagnostics?.authFailureAfterRuntimeReset(diagnosticTicket)
+        if (!runtimeResetAttempted && onRuntimeReset != null) {
+            runtimeResetAttempted = true
+            diagnostics?.runtimeResetStarted(diagnosticTicket)
+            try {
+                onRuntimeReset()
+                runtimeResetCompleted = true
+                diagnostics?.runtimeResetFinished(diagnosticTicket, true)
+            } catch (cancelled: CancellationException) {
+                diagnostics?.runtimeResetFinished(diagnosticTicket, false)
+                throw cancelled
+            } catch (_: Exception) {
+                // Preserve the original sanitized failure and the already established cooldown.
+                diagnostics?.runtimeResetFinished(diagnosticTicket, false)
+            }
+        }
+    }
+
+    @Synchronized private fun succeed(ticket: Long, diagnostics: SpotifyDiagnostics?, diagnosticTicket: Long?) {
+        checkGeneration(ticket)
+        if (failures > 0) {
+            diagnostics?.authRecovered(diagnosticTicket)
+            if (runtimeResetCompleted) diagnostics?.authRecoveredAfterRuntimeReset(diagnosticTicket)
+        }
+        failures = 0
+        blockedUntil = null
+        runtimeResetAttempted = false
+        runtimeResetCompleted = false
+    }
+
+    suspend fun <T> acquire(
+        diagnostics: SpotifyDiagnostics? = null,
+        onRuntimeReset: (() -> Unit)? = null,
+        block: suspend () -> T,
+    ): T {
         currentCoroutineContext().ensureActive()
         val diagnosticTicket = diagnostics?.begin()
         val ticket = try {
@@ -57,18 +99,18 @@ internal class SpotifyAuthBackoff(private val now: () -> Long = { System.nanoTim
             block()
         } catch (failure: IOException) {
             currentCoroutineContext().ensureActive()
-            finish(ticket, true)
-            diagnostics?.authFailure(diagnosticTicket, failure)
+            fail(ticket, diagnosticTicket, diagnostics, failure, onRuntimeReset)
             throw SpotifyAuthenticationUnavailable(false)
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
-            // Preserve explicit unauthorized and other non-I/O failures. No retry.
-            finish(ticket, false)
+            // Explicit authorization and other non-I/O failures are not recovery events.
+            // Keep the existing episode; only a successful token acquisition ends it.
+            checkGeneration(ticket)
             throw failure
         }
         currentCoroutineContext().ensureActive()
-        if (finish(ticket, false)) diagnostics?.authRecovered(diagnosticTicket)
+        succeed(ticket, diagnostics, diagnosticTicket)
         return value
     }
 }

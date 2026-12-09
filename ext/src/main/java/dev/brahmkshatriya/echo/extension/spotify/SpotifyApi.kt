@@ -423,7 +423,16 @@ class SpotifyApi {
     internal fun authCooldownRemainingMs(): Long = authBackoff.remainingMs()
 
     suspend fun getWebAccessToken(): String {
-        return webMutex.withLock { authBackoff.acquire(diagnostics) { web.getToken() } }
+        return webMutex.withLock {
+            authBackoff.acquire(diagnostics, onRuntimeReset = {
+                // Only transient web authentication state and same-account metadata.
+                // Do not change credentials, device identity, or the guard's cooldown.
+                synchronized(web) { web.clear() }
+                metadataCache.invalidate()
+                // Cache generation isolates new reads and rejects old cache writes.
+                // Do not cancel active shared reads or reset the separate client token.
+            }) { web.getToken() }
+        }
     }
 
     suspend fun followPlaylist(playlistId: String, shouldFollow: Boolean): Unit = diagnostics.observe("Playlist follow") {
