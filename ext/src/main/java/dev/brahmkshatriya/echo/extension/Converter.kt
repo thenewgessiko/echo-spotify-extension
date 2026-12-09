@@ -153,15 +153,18 @@ fun ITrack.toTrack(
     url: String? = null,
     added: Date? = null,
 ): Track? {
-    val album = albumOfTrack?.toAlbum(cropCovers, name) ?: a
+    val album = AdvancedMetadata.mergeAlbum(albumOfTrack?.toAlbum(cropCovers, name), a)
     return Track(
         id = uri ?: url ?: return null,
         title = name ?: return null,
         cover = album?.cover,
-        artists = artists.toArtists(null, cropCovers),
+        artists = AdvancedMetadata.mergeArtists(artists.toArtists(null, cropCovers),
+            firstArtist.toArtists(null, cropCovers) + otherArtists.toArtists(null, cropCovers)),
         album = album,
         isExplicit = contentRating?.isExplicit() ?: false,
-        duration = duration?.totalMilliseconds ?: trackDuration?.totalMilliseconds,
+        duration = AdvancedMetadata.positive(duration?.totalMilliseconds)
+            ?: AdvancedMetadata.positive(trackDuration?.totalMilliseconds),
+        albumOrderNumber = AdvancedMetadata.positive(trackNumber),
         plays = playcount?.toLong(),
         releaseDate = album?.releaseDate,
         playlistAddedDate = added
@@ -240,11 +243,8 @@ fun TracksV2.toDuration(): Long? {
     return (average * count).toLong()
 }
 
-fun dev.brahmkshatriya.echo.extension.spotify.models.Date.toDate(): Date? {
-    if (isoString != null) return isoString.toDate(precision)
-    if (year != null) return Date(year)
-    return null
-}
+fun dev.brahmkshatriya.echo.extension.spotify.models.Date.toDate(): Date? =
+    AdvancedMetadata.releaseDate(isoString, precision, year)
 
 private val dateFormatNoMillis = ThreadLocal.withInitial {
     SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ENGLISH).apply {
@@ -803,7 +803,7 @@ fun BatchedExtensionResponse.toTrack(
     }
 
     val alb = trackProto?.takeIf { it.hasAlbum() }?.album?.let { album ->
-        if (!album.hasGid()) return@let null
+        if (!album.hasGid() || album.gid.size() != 16) return@let null
         val albumGid = album.gid.toByteArray()
         val albumId = Base62.encode(albumGid.toHex())
         Album(
@@ -813,37 +813,51 @@ fun BatchedExtensionResponse.toTrack(
                 ?.lastOrNull()?.takeIf { it.hasFileId() }?.fileId?.toByteArray()?.let {
                     "https://i.scdn.co/image/${it.toHex()}".toImageHolder()
                 },
-            artists = album.artistList.mapNotNull {
-                if (!it.hasGid()) return@mapNotNull null
+            artists = AdvancedMetadata.mergeArtists(album.artistList.mapNotNull {
+                if (!it.hasGid() || it.gid.size() != 16) return@mapNotNull null
                 val artistGid = it.gid.toByteArray()
                 val artistId = Base62.encode(artistGid.toHex())
-                Artist("spotify:artist:$artistId", it.name.ifEmpty { return@mapNotNull null })
+                Artist("spotify:artist:$artistId", it.name.ifBlank { return@mapNotNull null })
+            }, emptyList()),
+            releaseDate = album.takeIf { it.hasDate() }?.date?.let { date ->
+                AdvancedMetadata.releaseDate(
+                    date.year.takeIf { date.hasYear() },
+                    date.month.takeIf { date.hasMonth() },
+                    date.day.takeIf { date.hasDay() },
+                )
             },
             label = if (album.hasLabel()) album.label else null,
         )
     }
 
-    val artists = (trackProto?.artistWithRoleList ?: emptyList()).mapNotNull {
-        if (!it.hasArtistGid()) return@mapNotNull null
+    val roleArtists = (trackProto?.artistWithRoleList ?: emptyList()).mapNotNull {
+        if (!it.hasArtistGid() || it.artistGid.size() != 16) return@mapNotNull null
         val artistGid = it.artistGid.toByteArray()
         val artistId = Base62.encode(artistGid.toHex())
-        val name = it.artistName.ifEmpty { return@mapNotNull null }
-        val roleName = it.role.name.removePrefix("ARTIST_ROLE_").replace('_', ' ').lowercase()
-            .replaceFirstChar { c -> c.uppercase() }
+        val name = it.artistName.ifBlank { return@mapNotNull null }
+        val roleName = it.role.name.takeIf { it != "ARTIST_ROLE_UNKNOWN" && it.startsWith("ARTIST_ROLE_") }
+            ?.removePrefix("ARTIST_ROLE_")?.replace('_', ' ')?.lowercase(Locale.ROOT)
+            ?.replaceFirstChar { c -> c.uppercase() }
         Artist("spotify:artist:$artistId", name, subtitle = roleName)
     }
+    val plainArtists = trackProto?.artistList.orEmpty().mapNotNull {
+        if (!it.hasGid() || it.gid.size() != 16) return@mapNotNull null
+        val artistId = Base62.encode(it.gid.toByteArray().toHex())
+        Artist("spotify:artist:$artistId", it.name.ifBlank { return@mapNotNull null })
+    }
+    val artists = AdvancedMetadata.mergeArtists(plainArtists, roleArtists)
 
     return Track(
         id = id,
         title = title,
         cover = alb?.cover,
         streamables = streamables,
-        duration = (trackProto?.duration ?: 0).toLong(),
+        duration = AdvancedMetadata.positive(trackProto?.duration?.toLong()),
         artists = artists,
         album = alb,
-        albumOrderNumber = (trackProto?.number ?: 0).toLong(),
-        albumDiscNumber = (trackProto?.discNumber ?: 0).toLong(),
-        isrc = trackProto?.externalIdList?.firstOrNull()?.id,
+        albumOrderNumber = AdvancedMetadata.positive(trackProto?.number?.toLong()),
+        albumDiscNumber = AdvancedMetadata.positive(trackProto?.discNumber?.toLong()),
+        isrc = AdvancedMetadata.selectIsrc(trackProto?.externalIdList.orEmpty().map { it.type to it.id }),
         releaseDate = alb?.releaseDate,
         description = trackProto?.takeIf { it.hasAlbum() && it.album.hasLabel() }?.album?.label,
         isExplicit = trackProto?.explicit ?: false,

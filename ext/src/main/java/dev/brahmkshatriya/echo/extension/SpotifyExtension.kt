@@ -29,6 +29,9 @@ import dev.brahmkshatriya.echo.common.models.Feed.Companion.toFeedData
 import dev.brahmkshatriya.echo.common.models.ImageHolder
 import dev.brahmkshatriya.echo.common.models.ImageHolder.Companion.toImageHolder
 import dev.brahmkshatriya.echo.common.models.Lyrics
+import dev.brahmkshatriya.echo.common.models.Message
+import dev.brahmkshatriya.echo.common.providers.MessageFlowProvider
+import kotlinx.coroutines.flow.MutableSharedFlow
 import dev.brahmkshatriya.echo.common.models.NetworkRequest
 import dev.brahmkshatriya.echo.common.models.NetworkRequest.Companion.toGetRequest
 import dev.brahmkshatriya.echo.common.models.Playlist
@@ -81,7 +84,14 @@ import javax.crypto.spec.SecretKeySpec
 open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     SearchFeedClient, HomeFeedClient, LibraryFeedClient, LyricsClient, ShareClient,
     TrackClient, LikeClient, RadioClient, SaveClient,
-    AlbumClient, PlaylistClient, ArtistClient, FollowClient, PlaylistEditClient {
+    AlbumClient, PlaylistClient, ArtistClient, FollowClient, PlaylistEditClient, MessageFlowProvider {
+
+    @Volatile private var hostMessages: MutableSharedFlow<Message>? = null
+    @Volatile private var cacheClearConfirmed = false
+
+    override fun setMessageFlow(messageFlow: MutableSharedFlow<Message>) {
+        this.hostMessages = messageFlow
+    }
 
     override suspend fun getSettingItems(): List<Setting> {
         fun homeSwitch(title: String, key: String, summary: String, default: Boolean) = SettingSwitch(
@@ -97,8 +107,13 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             SettingOnClick(
                 HomeCustomizationLabels.text("Clear metadata cache"),
                 "spotify_clear_metadata_cache",
-                HomeCustomizationLabels.text("Clear cached metadata and cache counters without signing out"),
-            ) { api.metadataCache.invalidate(resetStats = true) }
+                HomeCustomizationLabels.text(if (cacheClearConfirmed) "Metadata cache cleared successfully."
+                    else "Clear cached metadata and cache counters without signing out"),
+            ) {
+                api.metadataCache.invalidate(resetStats = true)
+                cacheClearConfirmed = true
+                hostMessages?.emit(Message(HomeCustomizationLabels.text("Metadata cache cleared successfully.")))
+            }
         )
         val home = listOf<Setting>(
             homeSwitch("Show New Music Friday", "spotify_home_show_friday", "Show regional and global new releases in Music", true),
@@ -301,11 +316,10 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     override suspend fun loadTrack(track: Track, isDownload: Boolean): Track {
         val hasPremium = hasPremium()
-        return queries.extendedMetadata(track.id).toTrack(
+        val loaded = queries.extendedMetadata(track.id).toTrack(
             hasPremium, false, showWidevineStreams
-        ).copy(
-            isExplicit = track.isExplicit
-        )
+        ).copy(isExplicit = track.isExplicit)
+        return AdvancedMetadata.mergeTrack(loaded, track)
     }
 
     private suspend fun createRadio(id: String): Radio {

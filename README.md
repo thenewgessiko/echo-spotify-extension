@@ -14,6 +14,8 @@ Based on the source revision of TheWinner02's v1.0.4 EAPK (`ead8eb7`).
 - Temporary web authentication I/O failures use bounded 15/30/60-second cooldowns. No automatic authentication retry, new endpoint, credential export or playback-history synchronization. Native Home recent sections remain unchanged; the dedicated recent-section switch has been removed.
 - Identical concurrent album, artist and track metadata cache misses share in-flight reads. No new endpoints or audio playback support.
 - Canvas fetching and its setting have been removed to avoid unnecessary requests.
+- Advanced metadata validates typed ISRCs, release dates and positive durations, preserves same-recording metadata and artist collaborations, and never merges different track IDs. No additional network calls.
+- Clearing the metadata cache emits a localized host message and updates the setting summary without changing authentication or diagnostic history.
 - Grouped settings and independent Home controls for the local New Music Friday and Release Radar cards, plus exact-label filtering of recognized recommendation sections. Unknown sections remain visible; disabling the Radar card skips its discovery.
 - Smart Search prioritizes exact title and artist/title matches locally on the first page, removes identical Spotify URIs within each result list, and preserves server pagination and distinct releases.
 - New Music Friday (account-market edition when found, plus Global) and optional account-specific Release Radar in the Music tab; weekly card colors, no category thumbnails, and current playlist metadata. Release Radar opens the real playlist tracks directly in a feed.
