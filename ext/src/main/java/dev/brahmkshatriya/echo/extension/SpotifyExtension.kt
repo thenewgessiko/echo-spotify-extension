@@ -84,12 +84,6 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
     override suspend fun getSettingItems(): List<Setting> {
         val items = mutableListOf<Setting>(
             SettingSwitch(
-                Localization.text("Show Canvas"),
-                "show_canvas",
-                Localization.text("Whether to show background video canvas in songs"),
-                showCanvas
-            ),
-            SettingSwitch(
                 Localization.text("Crop Covers"),
                 "crop_covers",
                 Localization.text("Whether to crop artist and users images to fill the whole circle"),
@@ -115,7 +109,10 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             )
         )
         if (setting.getBoolean("spotify_diagnostics") == true) {
-            val report = api.diagnostics.report(java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats())
+            val report = api.diagnostics.report(
+                java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats(),
+                api.graphRequests.joinedReads() + api.trackRequests.joinedReads()
+            )
             setting.putString("spotify_diagnostic_report", report)
             items.add(SettingTextInput(
                 Localization.text("Diagnostic Report"),
@@ -130,7 +127,6 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
         return items
     }
 
-    private val showCanvas get() = setting.getBoolean("show_canvas") ?: true
     private val cropCovers get() = setting.getBoolean("crop_covers") ?: true
 
     lateinit var setting: Settings
@@ -270,21 +266,16 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
                 }
             }
 
-            Streamable.MediaType.Background ->
-                Streamable.Media.Background(streamable.id.toGetRequest())
-
             else -> throw IllegalStateException("Unsupported Streamable : $streamable")
         }
     }
 
     open val showWidevineStreams = false
 
-    override suspend fun loadTrack(track: Track, isDownload: Boolean): Track = coroutineScope {
+    override suspend fun loadTrack(track: Track, isDownload: Boolean): Track {
         val hasPremium = hasPremium()
-        val canvas =
-            if (showCanvas) async { queries.canvas(track.id).json.toStreamable() } else null
-        queries.extendedMetadata(track.id).toTrack(
-            hasPremium, false, showWidevineStreams, canvas?.await()
+        return queries.extendedMetadata(track.id).toTrack(
+            hasPremium, false, showWidevineStreams
         ).copy(
             isExplicit = track.isExplicit
         )

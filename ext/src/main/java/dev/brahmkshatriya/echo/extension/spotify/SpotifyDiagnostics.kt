@@ -77,7 +77,7 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
         }
     }
 
-    @Synchronized fun report(language: java.util.Locale, signedIn: Boolean, cache: SpotifyMetadataCache.Stats? = null): String {
+    @Synchronized fun report(language: java.util.Locale, signedIn: Boolean, cache: SpotifyMetadataCache.Stats? = null, sharedReadJoins: Long? = null): String {
         if (!active()) { clear(); return "" }
         return buildString {
             appendLine("Spotify Diagnostic Report")
@@ -94,6 +94,7 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
                 appendLine("Cache payload: ${cache.bytes} bytes")
                 appendLine("Cache evictions: ${cache.evictions}")
             }
+            if (sharedReadJoins != null) appendLine("Shared read joins: ${sharedReadJoins.coerceAtLeast(0)}")
             appendLine("Recent events (${events.size}/40):")
             append(events.joinToString("\n").ifBlank { "No events yet. Browse Spotify and reopen settings." })
         }

@@ -8,7 +8,7 @@ class SpotifyLocalizationTest {
     @Test fun italianLabelsAndFormatting() {
         val it = Locale.ITALY
         assertEquals("Tutto", Localization.text("All", it))
-        assertEquals("Mostra Canvas", Localization.text("Show Canvas", it))
+        assertEquals("Ritaglia copertine", Localization.text("Crop Covers", it))
         assertEquals("Con TheNewGessiko", Localization.featuring("TheNewGessiko", it))
         assertEquals("Playlist pubbliche totali: 7", Localization.publicPlaylistCount(7, it))
         assertEquals("Brani", Localization.label("TRACKS", it))
@@ -24,9 +24,9 @@ class SpotifyLocalizationTest {
     }
 
     @Test fun englishAndUnsupportedLanguageFallback() {
-        assertEquals("Show Canvas", Localization.text("Show Canvas", Locale.ENGLISH))
+        assertEquals("Crop Covers", Localization.text("Crop Covers", Locale.ENGLISH))
         val unsupported = Locale.forLanguageTag("sv-SE")
-        assertEquals("Show Canvas", Localization.text("Show Canvas", unsupported))
+        assertEquals("Crop Covers", Localization.text("Crop Covers", unsupported))
         assertEquals("en", Localization.apiLocale(unsupported))
         assertEquals("en", Localization.acceptLanguage(unsupported))
         assertEquals("Unknown key", Localization.text("Unknown key", Locale.ITALY))

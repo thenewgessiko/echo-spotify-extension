@@ -25,7 +25,7 @@ internal object SpotifyReadRetry {
         "searchPlaylists", "searchFullEpisodes", "searchGenres",
         "fetchPlaylistWithGatedEntityRelations", "fetchPlaylistContentsWithGatedEntityRelations",
         "seoRecommendedPlaylist", "getAlbum", "queryAlbumTracks", "areEntitiesInLibrary",
-        "canvas", "internalLinkRecommenderTrack", "getTrack", "home", "homeSection",
+        "internalLinkRecommenderTrack", "getTrack", "home", "homeSection",
         "queryArtistOverview", "queryArtistDiscographyAll", "queryArtistDiscographyAlbums",
         "queryArtistDiscographySingles", "queryArtistDiscographyCompilations",
         "queryArtistAppearsOn", "queryArtistFeaturing", "queryArtistPlaylists",

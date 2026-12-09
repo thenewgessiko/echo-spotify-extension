@@ -23,7 +23,6 @@ import dev.brahmkshatriya.echo.extension.spotify.Queries
 import dev.brahmkshatriya.echo.extension.spotify.models.Albums
 import dev.brahmkshatriya.echo.extension.spotify.models.Artists
 import dev.brahmkshatriya.echo.extension.spotify.models.Artwork
-import dev.brahmkshatriya.echo.extension.spotify.models.Canvas
 import dev.brahmkshatriya.echo.extension.spotify.models.HomeFeed
 import dev.brahmkshatriya.echo.extension.spotify.models.IAlbum
 import dev.brahmkshatriya.echo.extension.spotify.models.IArtist
@@ -735,17 +734,6 @@ private fun List<SearchDesktop.TrackWrapperWrapper>?.toTrackShelf(
     )
 }
 
-fun Canvas.toStreamable(): Streamable? {
-    val canvas = data?.trackUnion?.canvas ?: return null
-    if (!canvas.type.orEmpty().startsWith("VIDEO")) return null
-    val url = canvas.url ?: return null
-    return Streamable.background(
-        id = url,
-        title = canvas.type ?: return null,
-        quality = 0
-    )
-}
-
 fun Format.show(
     hasPremium: Boolean, supportsPlayPlay: Boolean, showWidevineStreams: Boolean,
 ) = when (this) {
@@ -774,7 +762,6 @@ fun BatchedExtensionResponse.toTrack(
     hasPremium: Boolean,
     supportsPlayPlay: Boolean,
     showWidevineStreams: Boolean,
-    canvas: Streamable?,
 ): Track {
 
     val trackBytes = extensionBytes(ExtendedMetadataProto.ExtensionKind.TRACK_V4) ?: ByteArray(0)
@@ -849,7 +836,7 @@ fun BatchedExtensionResponse.toTrack(
         id = id,
         title = title,
         cover = alb?.cover,
-        streamables = if (canvas != null) streamables + canvas else streamables,
+        streamables = streamables,
         duration = (trackProto?.duration ?: 0).toLong(),
         artists = artists,
         album = alb,

@@ -6,7 +6,6 @@ import dev.brahmkshatriya.echo.extension.spotify.models.AreEntitiesInLibrary
 import dev.brahmkshatriya.echo.extension.spotify.models.ArtistOverview
 import dev.brahmkshatriya.echo.extension.spotify.models.Browse
 import dev.brahmkshatriya.echo.extension.spotify.models.BrowseAll
-import dev.brahmkshatriya.echo.extension.spotify.models.Canvas
 import dev.brahmkshatriya.echo.extension.spotify.models.ColorLyrics
 import dev.brahmkshatriya.echo.extension.spotify.models.CreatePlaylist
 import dev.brahmkshatriya.echo.extension.spotify.models.EditablePlaylists
@@ -211,14 +210,6 @@ class Queries(
             putJsonArray("uris") {
                 uris.forEach { add(it) }
             }
-        }
-    )
-
-    suspend fun canvas(uri: String) = api.graphQuery<Canvas>(
-        "canvas",
-        "1b1e1915481c99f4349af88268c6b49a2b601cf0db7bca8749b5dd75088486fc",
-        buildJsonObject {
-            put("uri", uri)
         }
     )
 

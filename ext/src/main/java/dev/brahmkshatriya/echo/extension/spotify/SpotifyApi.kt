@@ -29,18 +29,27 @@ class SpotifyApi {
 
     @Volatile var settings: Settings? = null
     internal val metadataCache = SpotifyMetadataCache()
+    internal val graphRequests = SpotifyRequestManager<String>()
+    internal val trackRequests = SpotifyRequestManager<BatchedExtensionResponse>()
+
+    private fun invalidateSharedReads() {
+        graphRequests.invalidateSession()
+        trackRequests.invalidateSession()
+    }
     internal val diagnostics = SpotifyDiagnostics { settings?.getBoolean("spotify_diagnostics") == true }
     private var cachedDeviceId: String? = null
 
     val cookie get() = _cookie
     private var _cookie: String? = null
     fun setCookie(cookie: String?) {
+        invalidateSharedReads()
         metadataCache.invalidate(resetStats = true)
         diagnostics.clear()
         _cookie = cookie
         synchronized(web) { web.clear() }
         clientTokenManager.clear()
         metadataCache.invalidate(resetStats = true)
+        invalidateSharedReads()
     }
 
     val isDesktopPersona: Boolean
@@ -211,7 +220,12 @@ class SpotifyApi {
                 metadataCache.discard(lookup.ticket)
             }
         }
-        val result = graphQuery<T>(operationName, persistedQuery, variables)
+        // Only the already allowlisted metadata-cache misses are coalesced.
+        // Share the raw immutable payload; every caller retains its original decoder.
+        val raw = graphRequests.share(lookup.ticket) {
+            graphCall(operationName, persistedQuery, variables)
+        }
+        val result = decodeDiagnosticResponse<T>(raw, "GraphQL decode")
         // Never cache partial/missing identity payloads. Keep the existing decoder and converter.
         val complete = when (val item = result.json) {
             is dev.brahmkshatriya.echo.extension.spotify.models.GetAlbum ->
@@ -241,7 +255,8 @@ class SpotifyApi {
                 metadataCache.discard(lookup.ticket)
             }
         }
-        val result = clientMutateProto(path, id)
+        // Despite the legacy method name, this fixed protobuf request is metadata-only.
+        val result = trackRequests.share(lookup.ticket) { clientMutateProto(path, id) }
         val ttl = runCatching { trackMetadataTtl(result, id) }.getOrNull()
         if (ttl != null && locale == java.util.Locale.getDefault().toLanguageTag()) {
             metadataCache.put(lookup.ticket, result.toByteArray(), ttl)
@@ -434,7 +449,10 @@ class SpotifyApi {
     fun setUser(id: String?) {
         val changed = userId != id
         userId = id
-        if (changed) metadataCache.invalidate(resetStats = true)
+        if (changed) {
+            metadataCache.invalidate(resetStats = true)
+            invalidateSharedReads()
+        }
     }
 
     companion object {
