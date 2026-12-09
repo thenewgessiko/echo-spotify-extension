@@ -33,7 +33,7 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
 
     private fun safeOperation(operation: String): String = when {
         SpotifyReadRetry.graphRead(operation) -> operation
-        operation in setOf("followUsers", "unfollowUsers", "addToLibrary", "removeFromLibrary", "moveItemsInPlaylist", "removeFromPlaylist", "addToPlaylist", "Client read", "Client write", "Extended metadata", "Playlist follow", "HTTP metadata", "GraphQL decode", "Client decode", "Canvas result", "Canvas shape") -> operation
+        operation in setOf("followUsers", "unfollowUsers", "addToLibrary", "removeFromLibrary", "moveItemsInPlaylist", "removeFromPlaylist", "addToPlaylist", "Client read", "Client write", "Extended metadata", "Playlist follow", "HTTP metadata", "GraphQL decode", "Client decode") -> operation
         else -> "Other operation"
     }
 
@@ -65,23 +65,6 @@ internal class SpotifyDiagnostics(private val enabled: () -> Boolean) {
     fun retry(ticket: Long?, operation: String, wait: Long) = record(ticket, operation, "RETRY", "Wait ${wait.coerceIn(0, 5000)} ms")
     fun decodeFailure(ticket: Long?, operation: String) = record(ticket, operation, "ERROR", "JSON decode failed")
     fun graphFailure(ticket: Long?, operation: String) = record(ticket, operation, "ERROR", "GraphQL response error")
-
-    /** Observation only: this must not increment HTTP success/error/retry counters. */
-    fun canvasResult(ticket: Long?, outcome: CanvasDiagnosticOutcome, generated: Boolean?, returned: Int?) {
-        if (ticket == null) return
-        val detail = buildString {
-            append(outcome.description)
-            append("; backgroundGenerated=${generated?.toString() ?: "unknown"}")
-            append("; backgroundsReturned=${returned?.coerceAtLeast(0)?.toString() ?: "unknown"}")
-        }
-        record(ticket, "Canvas result", "CANVAS", detail)
-    }
-
-    /** Fixed shape labels only; not a new HTTP event. */
-    fun canvasShape(ticket: Long?, shape: CanvasResponseShape.Result) {
-        if (ticket == null) return
-        record(ticket, "Canvas shape", "CANVAS", shape.describe())
-    }
 
     suspend fun <T> observe(operation: String, block: suspend (Long?) -> T): T {
         val ticket = begin()
