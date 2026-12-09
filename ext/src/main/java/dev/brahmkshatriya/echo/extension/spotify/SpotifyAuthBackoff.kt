@@ -29,8 +29,11 @@ internal class SpotifyAuthBackoff(private val now: () -> Long = { System.nanoTim
         return generation
     }
 
-    @Synchronized private fun finish(ticket: Long, failed: Boolean) {
+    @Synchronized fun remainingMs(): Long = (blockedUntil?.let { it - now() } ?: 0L).coerceAtLeast(0)
+
+    @Synchronized private fun finish(ticket: Long, failed: Boolean): Boolean {
         if (ticket != generation) throw CancellationException("Authentication session changed")
+        val recovered = !failed && failures > 0
         if (failed) {
             failures = (failures + 1).coerceAtMost(3)
             blockedUntil = now() + when (failures) { 1 -> 15_000L; 2 -> 30_000L; else -> 60_000L }
@@ -38,16 +41,24 @@ internal class SpotifyAuthBackoff(private val now: () -> Long = { System.nanoTim
             failures = 0
             blockedUntil = null
         }
+        return recovered
     }
 
-    suspend fun <T> acquire(block: suspend () -> T): T {
+    suspend fun <T> acquire(diagnostics: SpotifyDiagnostics? = null, block: suspend () -> T): T {
         currentCoroutineContext().ensureActive()
-        val ticket = begin()
+        val diagnosticTicket = diagnostics?.begin()
+        val ticket = try {
+            begin()
+        } catch (failure: SpotifyAuthenticationUnavailable) {
+            diagnostics?.authBlocked(diagnosticTicket)
+            throw failure
+        }
         val value = try {
             block()
         } catch (failure: IOException) {
             currentCoroutineContext().ensureActive()
             finish(ticket, true)
+            diagnostics?.authFailure(diagnosticTicket, failure)
             throw SpotifyAuthenticationUnavailable(false)
         } catch (failure: CancellationException) {
             throw failure
@@ -57,7 +68,7 @@ internal class SpotifyAuthBackoff(private val now: () -> Long = { System.nanoTim
             throw failure
         }
         currentCoroutineContext().ensureActive()
-        finish(ticket, false)
+        if (finish(ticket, false)) diagnostics?.authRecovered(diagnosticTicket)
         return value
     }
 }

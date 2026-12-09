@@ -18,11 +18,11 @@ class SpotifyDiagnosticsTest {
     }
     @Test fun reportsAreBoundedAndSanitized() {
         val d = SpotifyDiagnostics { true }
-        repeat(45) { d.success(d.begin(), "home", it.toLong()) }
+        repeat(205) { d.success(d.begin(), "home", it.toLong()) }
         d.failure(d.begin(), "secret search query", IllegalStateException("cookie=secret-token"))
         val report = d.report(Locale.ITALY, true)
-        assertTrue(report.contains("Recent events (40/40)"))
-        assertTrue(report.contains("Successful requests: 45"))
+        assertTrue(report.contains("Recent events (200/200)"))
+        assertTrue(report.contains("Successful requests: 205"))
         assertTrue(report.contains("Locale: it-IT"))
         assertFalse(report.contains("secret"))
         assertTrue(report.contains("Other operation"))

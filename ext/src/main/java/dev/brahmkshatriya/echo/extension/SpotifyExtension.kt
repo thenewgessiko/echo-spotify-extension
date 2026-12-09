@@ -88,6 +88,41 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
 
     @Volatile private var hostMessages: MutableSharedFlow<Message>? = null
     @Volatile private var cacheClearConfirmed = false
+    @Volatile private var diagnosticActionStatus: String? = null
+
+    // Platform hooks: the text-field fallback also works in non-Android hosts.
+    protected open suspend fun copyDiagnosticReport(report: String): Boolean = false
+    protected open suspend fun exportDiagnosticReport(report: String): String? = null
+
+    private fun freshDiagnosticReport(): String = api.diagnostics.report(
+        java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats(),
+        api.graphRequests.joinedReads() + api.trackRequests.joinedReads(),
+        api.authCooldownRemainingMs()
+    )
+
+    private suspend fun publishDiagnosticActionStatus(text: String) {
+        diagnosticActionStatus = text
+        hostMessages?.emit(Message(text))
+    }
+
+    private suspend fun runDiagnosticAction(export: Boolean) {
+        val report = freshDiagnosticReport()
+        if (report.isBlank()) {
+            publishDiagnosticActionStatus(DiagnosticLabels.text("Diagnostic Mode is disabled."))
+            return
+        }
+        // Refresh from the current in-memory state, never copy a truncated text-field value.
+        setting.putString("spotify_diagnostic_report", report)
+        val status = if (export) {
+            val path = exportDiagnosticReport(report)
+            if (path == null) DiagnosticLabels.text("Export unavailable. Use copy or the report text field.")
+            else DiagnosticLabels.text("Diagnostic report saved:") + " " + path
+        } else {
+            if (copyDiagnosticReport(report)) DiagnosticLabels.text("Diagnostic report copied.")
+            else DiagnosticLabels.text("Copy unavailable. Use the report text field.")
+        }
+        publishDiagnosticActionStatus(status)
+    }
 
     override fun setMessageFlow(messageFlow: MutableSharedFlow<Message>) {
         this.hostMessages = messageFlow
@@ -141,18 +176,26 @@ open class SpotifyExtension : ExtensionClient, LoginClient.WebView,
             )
         )
         if (setting.getBoolean("spotify_diagnostics") == true) {
-            val report = api.diagnostics.report(
-                java.util.Locale.getDefault(), api.cookie != null, api.metadataCache.stats(),
-                api.graphRequests.joinedReads() + api.trackRequests.joinedReads()
-            )
+            val report = freshDiagnosticReport()
             setting.putString("spotify_diagnostic_report", report)
             developer.add(SettingTextInput(
                 Localization.text("Diagnostic Report"),
                 "spotify_diagnostic_report",
-                Localization.text("Open, select all and copy diagnostic logs."),
+                diagnosticActionStatus ?: Localization.text("Open, select all and copy diagnostic logs."),
                 report
             ))
+            developer.add(SettingOnClick(
+                DiagnosticLabels.text("Copy diagnostic report"),
+                "spotify_copy_diagnostic_report",
+                DiagnosticLabels.text("Copy the latest complete report to the clipboard"),
+            ) { runDiagnosticAction(export = false) })
+            developer.add(SettingOnClick(
+                DiagnosticLabels.text("Export diagnostic report (.txt)"),
+                "spotify_export_diagnostic_report",
+                DiagnosticLabels.text("Save the latest report in Downloads (Android 10+)"),
+            ) { runDiagnosticAction(export = true) })
         } else {
+            diagnosticActionStatus = null
             api.diagnostics.clear()
             setting.putString("spotify_diagnostic_report", "")
         }

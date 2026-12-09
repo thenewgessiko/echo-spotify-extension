@@ -420,8 +420,10 @@ class SpotifyApi {
         }
     }
 
+    internal fun authCooldownRemainingMs(): Long = authBackoff.remainingMs()
+
     suspend fun getWebAccessToken(): String {
-        return webMutex.withLock { authBackoff.acquire { web.getToken() } }
+        return webMutex.withLock { authBackoff.acquire(diagnostics) { web.getToken() } }
     }
 
     suspend fun followPlaylist(playlistId: String, shouldFollow: Boolean): Unit = diagnostics.observe("Playlist follow") {
@@ -454,6 +456,7 @@ class SpotifyApi {
         userId = id
         if (changed) {
             authBackoff.reset()
+            diagnostics.clear()
             metadataCache.invalidate(resetStats = true)
             invalidateSharedReads()
         }

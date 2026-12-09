@@ -15,6 +15,16 @@ class ADSpotifyExtension : SpotifyExtension() {
             .invoke(null) as Application
     }
 
+    protected override suspend fun copyDiagnosticReport(report: String): Boolean {
+        val context = runCatching { getApplication() }.getOrNull() ?: return false
+        return DiagnosticReportAndroid.copy(context, report)
+    }
+
+    protected override suspend fun exportDiagnosticReport(report: String): String? {
+        val context = runCatching { getApplication() }.getOrNull() ?: return null
+        return DiagnosticReportAndroid.export(context, report)
+    }
+
     override val filesDir by lazy { File(getApplication().filesDir, "spotify") }
     override val showWidevineStreams = false
  
